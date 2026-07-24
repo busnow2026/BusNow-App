@@ -1,0 +1,62 @@
+-- ==========================================================
+-- BusNow - Bilkent Campus Transit Platform Seed Data
+-- ==========================================================
+
+-- Enable PostGIS extension if not already enabled
+CREATE EXTENSION IF NOT EXISTS postgis;
+
+-- 1. SEED ROUTES
+INSERT INTO routes (id, name, code, color) VALUES
+  ('11111111-1111-1111-1111-111111111111', 'Main Campus Ring', 'MAIN_RING', '#1E40AF'),
+  ('22222222-2222-2222-2222-222222222222', 'East Campus Ring', 'EAST_RING', '#15803D'),
+  ('33333333-3333-3333-3333-333333333333', 'Tunus Express', 'TUNUS_EXPRESS', '#B91C1C')
+ON CONFLICT (id) DO UPDATE SET 
+  name = EXCLUDED.name,
+  code = EXCLUDED.code,
+  color = EXCLUDED.color;
+
+-- 2. SEED STOPS (Bilkent University Campus Coordinates, SRID 4326)
+-- ST_SetSRID(ST_MakePoint(longitude, latitude), 4326)
+INSERT INTO stops (id, name, location, geofence_radius_meters) VALUES
+  -- Main Campus Stops
+  ('a1111111-0000-0000-0000-000000000001', 'Main Campus Dormitories (78. Yurt)', ST_SetSRID(ST_MakePoint(32.7471, 39.8647), 4326), 35),
+  ('a1111111-0000-0000-0000-000000000002', 'Rektörlük & Main Library', ST_SetSRID(ST_MakePoint(32.7486, 39.8685), 4326), 30),
+  ('a1111111-0000-0000-0000-000000000003', 'Engineering Faculty (EA/EE Building)', ST_SetSRID(ST_MakePoint(32.7505, 39.8710), 4326), 30),
+  ('a1111111-0000-0000-0000-000000000004', 'FEASS (A Building)', ST_SetSRID(ST_MakePoint(32.7460, 39.8690), 4326), 30),
+  ('a1111111-0000-0000-0000-000000000005', 'Bilkent Center & Ankuva', ST_SetSRID(ST_MakePoint(32.7530, 39.8760), 4326), 40),
+  
+  -- East Campus Stops
+  ('b2222222-0000-0000-0000-000000000001', 'East Campus Prep School (N Building)', ST_SetSRID(ST_MakePoint(32.7680, 39.8820), 4326), 35),
+  ('b2222222-0000-0000-0000-000000000002', 'East Campus Dormitories (90s Dorms)', ST_SetSRID(ST_MakePoint(32.7695, 39.8805), 4326), 35),
+  ('b2222222-0000-0000-0000-000000000003', 'East Campus Cafeteria', ST_SetSRID(ST_MakePoint(32.7665, 39.8832), 4326), 30),
+
+  -- City Express Stops
+  ('c3333333-0000-0000-0000-000000000001', 'Tunus Caddesi Durağı (Kızılay)', ST_SetSRID(ST_MakePoint(32.8550, 39.9140), 4326), 50),
+  ('c3333333-0000-0000-0000-000000000002', 'AŞTİ Bus Terminal Station', ST_SetSRID(ST_MakePoint(32.8120, 39.9170), 4326), 50),
+  ('c3333333-0000-0000-0000-000000000003', 'Bahçelievler Station', ST_SetSRID(ST_MakePoint(32.8250, 39.9200), 4326), 40)
+ON CONFLICT (id) DO UPDATE SET 
+  name = EXCLUDED.name,
+  location = EXCLUDED.location,
+  geofence_radius_meters = EXCLUDED.geofence_radius_meters;
+
+-- 3. SEED ROUTE_STOPS (Sequence mapping)
+INSERT INTO route_stops (route_id, stop_id, stop_sequence) VALUES
+  -- Main Campus Ring Route Sequence
+  ('11111111-1111-1111-1111-111111111111', 'a1111111-0000-0000-0000-000000000001', 1),
+  ('11111111-1111-1111-1111-111111111111', 'a1111111-0000-0000-0000-000000000002', 2),
+  ('11111111-1111-1111-1111-111111111111', 'a1111111-0000-0000-0000-000000000003', 3),
+  ('11111111-1111-1111-1111-111111111111', 'a1111111-0000-0000-0000-000000000004', 4),
+  ('11111111-1111-1111-1111-111111111111', 'a1111111-0000-0000-0000-000000000005', 5),
+
+  -- East Campus Ring Route Sequence
+  ('22222222-2222-2222-2222-222222222222', 'b2222222-0000-0000-0000-000000000001', 1),
+  ('22222222-2222-2222-2222-222222222222', 'b2222222-0000-0000-0000-000000000002', 2),
+  ('22222222-2222-2222-2222-222222222222', 'b2222222-0000-0000-0000-000000000003', 3),
+  ('22222222-2222-2222-2222-222222222222', 'a1111111-0000-0000-0000-000000000002', 4),
+
+  -- Tunus Express Sequence
+  ('33333333-3333-3333-3333-333333333333', 'c3333333-0000-0000-0000-000000000001', 1),
+  ('33333333-3333-3333-3333-333333333333', 'c3333333-0000-0000-0000-000000000002', 2),
+  ('33333333-3333-3333-3333-333333333333', 'c3333333-0000-0000-0000-000000000003', 3),
+  ('33333333-3333-3333-3333-333333333333', 'a1111111-0000-0000-0000-000000000002', 4)
+ON CONFLICT DO NOTHING;
