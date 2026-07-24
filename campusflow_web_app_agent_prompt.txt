@@ -1,0 +1,1708 @@
+You are a senior full-stack engineer, product designer, UX architect, and Supabase specialist.
+
+Your task is to design and begin implementing a production-quality responsive web application called:
+
+# CampusFlow
+
+**CampusFlow is a university shuttle tracking and arrival estimation system.**
+
+The application allows students to view university shuttle routes, stops, schedules, real-time bus locations, trip statuses, and estimated arrival times.
+
+Drivers use the application to start assigned trips, share their location, update trip progress, and complete trips.
+
+Administrators manage buses, stops, routes, schedules, drivers, assignments, and trips.
+
+The project already has a Supabase database schema or SQL migration containing the required tables, RLS policies, RPC functions, PostGIS fields, Realtime configuration, and user roles.
+
+Before writing application code:
+
+1. Inspect the existing repository.
+2. Inspect the existing Supabase SQL migration.
+3. Understand the actual database table names, columns, enums, views, relationships, and RPC functions.
+4. Do not invent database fields that do not exist.
+5. Do not change the database schema unless an application requirement genuinely cannot be implemented with the existing structure.
+6. If a schema change is required, create a separate migration and explain why.
+7. Preserve existing working functionality.
+8. Do not create a visual-only prototype with fake buttons.
+9. Implement the application incrementally with real Supabase integration.
+
+# 1. Recommended technology stack
+
+Use the following stack unless the repository already uses an equivalent modern stack:
+
+- Nuxt 4;
+- Vue 3 Composition API;
+- TypeScript;
+- Supabase JavaScript client;
+- Supabase Auth;
+- Supabase Realtime;
+- Tailwind CSS;
+- Nuxt UI or another lightweight accessible component system;
+- Pinia only when global state is genuinely needed;
+- VueUse where useful;
+- Zod for form validation;
+- MapLibre GL JS or Mapbox GL JS for maps;
+- date-fns for date and time formatting;
+- Lucide icons;
+- PWA support;
+- ESLint;
+- Prettier.
+
+Prefer MapLibre with OpenStreetMap-compatible tiles when avoiding vendor lock-in is desirable.
+
+Do not expose the Supabase service-role key in frontend code.
+
+Only use:
+
+- the Supabase project URL;
+- the public anonymous key;
+- authenticated user sessions;
+- protected database RPC functions;
+- Supabase Edge Functions where server-side privileged operations are required.
+
+# 2. Product principles
+
+The application should feel:
+
+- modern;
+- reliable;
+- lightweight;
+- calm;
+- friendly;
+- clear;
+- mobile-first;
+- suitable for daily student use;
+- suitable for a university environment.
+
+The application must not use a dark visual theme as its primary design.
+
+Avoid:
+
+- black or nearly black page backgrounds;
+- excessive gradients;
+- excessive glassmorphism;
+- oversized marketing-style headings inside the application;
+- unnecessary animations;
+- cluttered dashboards;
+- excessive shadows;
+- overly rounded elements everywhere;
+- generic AI-generated landing-page design;
+- decorative elements that reduce usability.
+
+The design should prioritize:
+
+- the next arriving bus;
+- current shuttle status;
+- route direction;
+- departure time;
+- ETA;
+- location freshness;
+- clear operational actions.
+
+# 3. Visual design system
+
+## General visual direction
+
+Create a clean light interface inspired by modern transport, navigation, and university service applications.
+
+Use:
+
+- soft off-white page backgrounds;
+- white cards;
+- subtle borders;
+- restrained shadows;
+- clear typography;
+- comfortable spacing;
+- colored route indicators;
+- status chips;
+- highly readable maps.
+
+Suggested colors:
+
+### Main colors
+
+- Primary blue: `#2563EB`
+- Primary hover: `#1D4ED8`
+- Soft primary background: `#EFF6FF`
+- Secondary teal: `#0F9F8F`
+- Accent amber: `#F59E0B`
+
+### Neutral colors
+
+- Main background: `#F7F9FC`
+- Card background: `#FFFFFF`
+- Primary text: `#172033`
+- Secondary text: `#667085`
+- Subtle text: `#98A2B3`
+- Border: `#E4E7EC`
+- Strong border: `#D0D5DD`
+
+### Status colors
+
+- Active/on time: green;
+- Approaching: blue;
+- Delayed: amber or orange;
+- Cancelled: red;
+- Completed: neutral gray;
+- Offline/stale location: gray.
+
+Do not rely on color alone. Every status must also have:
+
+- text;
+- an icon where helpful;
+- accessible contrast.
+
+## Typography
+
+Use a modern readable sans-serif font such as:
+
+- Inter;
+- Manrope;
+- Geist;
+- system fallback.
+
+Typography hierarchy:
+
+- Page title: 28–32px desktop, 24–26px mobile;
+- Section heading: 20–24px;
+- Card title: 16–18px;
+- Body: 14–16px;
+- Metadata: 12–14px.
+
+Use medium and semibold font weights carefully. Avoid making every label bold.
+
+## Shape and spacing
+
+- Standard card radius: 14–16px;
+- Input radius: 10–12px;
+- Button radius: 10–12px;
+- Pills and status badges may use full rounding;
+- Standard card padding: 16–24px;
+- Standard page spacing: 24–32px desktop and 16px mobile.
+
+Use a consistent spacing scale.
+
+## Icons
+
+Use Lucide icons.
+
+Examples:
+
+- Bus;
+- MapPin;
+- Route;
+- Clock;
+- Navigation;
+- Calendar;
+- Users;
+- Gauge;
+- AlertTriangle;
+- CheckCircle;
+- Radio;
+- Settings;
+- LogOut;
+- Heart;
+- LocateFixed.
+
+Do not mix several unrelated icon libraries.
+
+# 4. Responsive layout
+
+The application must work properly on:
+
+- mobile phones;
+- tablets;
+- laptops;
+- desktop screens.
+
+## Desktop navigation
+
+Use a left sidebar for authenticated desktop users.
+
+Sidebar structure:
+
+- CampusFlow logo;
+- role-dependent navigation;
+- compact user profile section;
+- logout button.
+
+The desktop sidebar should be around 240–270px wide.
+
+The main content should have:
+
+- a top header;
+- page title;
+- optional breadcrumbs;
+- contextual actions;
+- responsive content width.
+
+## Mobile navigation
+
+Use:
+
+- a compact top app bar;
+- a bottom navigation bar for primary student and driver screens;
+- a menu drawer for secondary settings and account actions.
+
+The mobile bottom navigation should contain no more than five items.
+
+Suggested student navigation:
+
+- Home;
+- Map;
+- Routes;
+- Stops;
+- Profile.
+
+Suggested driver navigation:
+
+- Today;
+- Active Trip;
+- History;
+- Profile.
+
+The admin interface may use a mobile drawer instead of fitting all admin sections into bottom navigation.
+
+# 5. User roles
+
+The application contains three roles:
+
+1. Student;
+2. Driver;
+3. Administrator.
+
+The user role must be loaded from the protected Supabase `profiles` table.
+
+Do not trust:
+
+- route parameters;
+- browser storage;
+- editable Auth metadata;
+- client-supplied role values.
+
+Create role-based middleware and route guards.
+
+A user must not be able to open another role’s protected pages by typing a URL manually.
+
+Frontend route guards are for user experience only. Database RLS and protected RPC functions remain the actual security layer.
+
+# 6. Authentication
+
+Implement:
+
+- sign in;
+- sign up if registration is allowed;
+- password reset;
+- session restoration;
+- logout;
+- loading state while the session is being resolved;
+- inactive-account handling;
+- role-based redirect after login.
+
+Suggested redirects:
+
+- student → `/app`;
+- driver → `/driver`;
+- admin → `/admin`.
+
+## Authentication design
+
+Use a clean split layout on desktop:
+
+- left side: product illustration, map-inspired graphic, or university shuttle image;
+- right side: login form.
+
+On mobile, show only the form with a compact CampusFlow identity header.
+
+Use a light background.
+
+Form elements:
+
+- university email;
+- password;
+- show/hide password;
+- remember session;
+- forgot password;
+- clear validation messages;
+- loading state;
+- disabled submit state.
+
+Do not reveal whether an email exists during password reset.
+
+Show safe and understandable authentication errors.
+
+# 7. Student application
+
+## 7.1 Student home page
+
+Route:
+
+`/app`
+
+This is the main daily-use screen.
+
+The first visible section must answer:
+
+> When is the next shuttle, and where is it?
+
+Include:
+
+### Next shuttle card
+
+Show:
+
+- route name;
+- direction;
+- nearest or selected stop;
+- estimated arrival time;
+- planned time;
+- live status;
+- delay;
+- bus name or fleet number;
+- last GPS update;
+- button to view on map.
+
+Use a strong but clean card with a small route color stripe.
+
+### Active buses section
+
+Show active trips as cards.
+
+Each card should contain:
+
+- route;
+- origin and destination;
+- current or next stop;
+- ETA;
+- trip status;
+- location freshness;
+- compact progress indicator;
+- open trip button.
+
+### Favourite routes and stops
+
+Show the student’s favourite routes and stops.
+
+Allow:
+
+- quick access;
+- remove from favourites;
+- view upcoming arrivals.
+
+### Today’s departures
+
+Show a short upcoming schedule.
+
+Do not show an enormous timetable on the dashboard.
+
+### Service alerts
+
+Show delays, cancellations, or service changes.
+
+If there are no alerts, avoid displaying a large empty warning section.
+
+## Student home empty states
+
+Handle:
+
+- no active buses;
+- no upcoming departures;
+- no favourites;
+- location unavailable;
+- Realtime disconnected;
+- no data yet.
+
+Empty states should explain what the user can do next.
+
+## 7.2 Live map
+
+Route:
+
+`/app/map`
+
+The map is one of the core screens.
+
+Display:
+
+- active buses;
+- bus stops;
+- route lines;
+- selected route;
+- selected bus;
+- optional user location;
+- map controls;
+- Realtime updates.
+
+### Bus marker
+
+The bus marker should:
+
+- be visually distinct from stop markers;
+- optionally rotate based on heading;
+- show active, delayed, or stale status;
+- animate smoothly between GPS positions;
+- not jump harshly between updates.
+
+Do not create hundreds of DOM markers unnecessarily. Use map-native layers where possible.
+
+### Stop marker
+
+Display:
+
+- stop name;
+- routes serving the stop;
+- next arrivals;
+- favourite action.
+
+### Selected bus panel
+
+On desktop:
+
+- show as a side panel.
+
+On mobile:
+
+- show as a draggable bottom sheet.
+
+The panel should include:
+
+- route and direction;
+- bus identifier;
+- trip status;
+- next stop;
+- ETA;
+- planned departure;
+- current delay;
+- speed if appropriate;
+- last updated time;
+- ordered stop progress;
+- stale-location warning.
+
+### Map filters
+
+Allow filtering by:
+
+- route;
+- direction;
+- active trip;
+- favourite routes.
+
+Do not overload the map with admin controls.
+
+### Location freshness
+
+Classify live locations approximately as:
+
+- live: updated recently;
+- delayed update;
+- stale/offline.
+
+Do not claim that a bus is currently at a location if the last GPS update is old.
+
+Always show a human-readable freshness indicator such as:
+
+- “Updated 8 seconds ago”;
+- “Updated 2 minutes ago”;
+- “Location signal lost”.
+
+## 7.3 Routes page
+
+Route:
+
+`/app/routes`
+
+Display all active routes.
+
+Each route card should show:
+
+- route code;
+- route name;
+- route color;
+- available directions;
+- first and last stop;
+- number of stops;
+- next departures;
+- current active buses;
+- favourite button.
+
+Add:
+
+- search;
+- direction filter;
+- only favourites filter.
+
+Clicking a route opens:
+
+`/app/routes/[routeId]`
+
+### Route details page
+
+Show:
+
+- route name;
+- direction selector;
+- route map;
+- complete ordered stop list;
+- current active buses;
+- schedule;
+- favourite action;
+- service alerts.
+
+The stop list should clearly show:
+
+- sequence;
+- stop name;
+- planned offset from departure;
+- current predicted arrival when a trip is active;
+- passed/current/upcoming state.
+
+## 7.4 Stops page
+
+Route:
+
+`/app/stops`
+
+Show:
+
+- nearby stops when geolocation permission is available;
+- favourite stops;
+- searchable list;
+- routes serving each stop;
+- next arrival information.
+
+Each stop card should contain:
+
+- stop name;
+- distance from user if available;
+- route badges;
+- next arrivals;
+- favourite action;
+- open map button.
+
+Stop details route:
+
+`/app/stops/[stopId]`
+
+Show:
+
+- stop name;
+- map position;
+- directions served;
+- upcoming scheduled departures;
+- live arrival predictions;
+- approaching buses;
+- favourite action.
+
+Separate scheduled time from live prediction.
+
+Example:
+
+- Scheduled: 14:30;
+- Estimated: 14:37;
+- Delay: 7 min.
+
+## 7.5 Schedule page
+
+Route:
+
+`/app/schedule`
+
+Provide:
+
+- weekday selector;
+- route filter;
+- direction filter;
+- time period filter;
+- accessible schedule list.
+
+Default to today.
+
+On mobile, use grouped cards rather than a wide table.
+
+On desktop, a table is acceptable.
+
+Show:
+
+- route;
+- direction;
+- departure;
+- relevant stop;
+- active/cancelled status;
+- live delay when available.
+
+## 7.6 Student profile and preferences
+
+Route:
+
+`/app/profile`
+
+Allow the user to update safe profile fields:
+
+- full name;
+- phone;
+- avatar if implemented.
+
+Show:
+
+- role;
+- account email;
+- favourite routes;
+- favourite stops;
+- notification preferences;
+- logout;
+- app version;
+- privacy information.
+
+Do not allow role editing.
+
+# 8. Driver application
+
+The driver interface must prioritize safety and simplicity.
+
+Drivers may use the application from a mounted phone. Avoid small interactive controls and complicated forms while a trip is active.
+
+Use:
+
+- larger buttons;
+- clear statuses;
+- high contrast;
+- minimal information;
+- confirmation dialogs for critical actions.
+
+## 8.1 Driver dashboard
+
+Route:
+
+`/driver`
+
+Show:
+
+- today’s assigned trips;
+- next trip;
+- assigned bus;
+- departure time;
+- route direction;
+- start location;
+- current trip status.
+
+Trip cards should have clear states:
+
+- scheduled;
+- ready to start;
+- active;
+- delayed;
+- completed;
+- cancelled.
+
+Primary actions:
+
+- View trip;
+- Start trip.
+
+The Start Trip button should only appear when allowed.
+
+## 8.2 Driver active trip page
+
+Route:
+
+`/driver/trips/[tripId]`
+
+Before starting, show:
+
+- route;
+- direction;
+- bus;
+- planned departure;
+- ordered stops;
+- readiness checklist.
+
+Readiness checklist may contain:
+
+- correct assigned bus;
+- location permission granted;
+- GPS available;
+- internet connection available.
+
+Primary action:
+
+- Start trip.
+
+After starting, transform the page into active-trip mode.
+
+### Active-trip mode
+
+Show:
+
+- prominent current status;
+- next stop;
+- estimated distance or time;
+- route progress;
+- GPS sharing state;
+- last successful location upload;
+- connection status;
+- current delay;
+- large operational controls.
+
+Actions:
+
+- mark approaching;
+- mark arrived;
+- mark departed;
+- report delay;
+- complete trip.
+
+Do not allow accidental completion. Require confirmation.
+
+### GPS tracking
+
+After the driver starts a trip:
+
+1. request geolocation permission;
+2. start `watchPosition`;
+3. submit locations through the protected Supabase RPC;
+4. throttle or batch updates intelligently;
+5. avoid sending insignificant duplicate points;
+6. show whether updates are succeeding;
+7. retry safely after temporary connection failures;
+8. stop tracking when the trip is completed or cancelled.
+
+Suggested update behavior:
+
+- send at a reasonable interval;
+- send sooner when the bus has moved a meaningful distance;
+- do not send several updates per second;
+- do not queue an unlimited number of old points;
+- reject or drop stale points;
+- pause when the page is inactive only if this does not break the expected tracking behavior.
+
+Browser background GPS tracking is limited, especially on iOS. Clearly document this limitation.
+
+For the MVP, the driver should keep the active-trip PWA open.
+
+Future native mobile support may improve background GPS reliability.
+
+### Driver offline handling
+
+If connection is lost:
+
+- keep a small bounded queue of recent valid points;
+- show “Offline — location updates pending”;
+- retry when online;
+- do not allow an unlimited queue;
+- submit points in chronological order;
+- respect server stale-timestamp validation.
+
+### Driver status controls
+
+Use protected RPC functions.
+
+Never update trip operational tables directly from the frontend when an RPC exists.
+
+The frontend must not send a driver ID as trusted identity. Supabase must determine the authenticated user using the current session.
+
+## 8.3 Driver trip history
+
+Route:
+
+`/driver/history`
+
+Show only trips accessible to the driver.
+
+Include:
+
+- date;
+- route;
+- bus;
+- planned time;
+- actual start;
+- actual end;
+- completion status;
+- delay summary.
+
+Do not expose other drivers’ private data.
+
+# 9. Administrator application
+
+The admin interface should be a clear operational dashboard, not a generic analytics template.
+
+Routes should begin with:
+
+`/admin`
+
+## 9.1 Admin dashboard
+
+Show high-value summaries:
+
+- active trips;
+- buses currently in service;
+- delayed trips;
+- buses with stale GPS;
+- upcoming departures;
+- available drivers;
+- inactive buses;
+- recent operational changes.
+
+Include a live operations section with:
+
+- map;
+- active buses;
+- current route;
+- status;
+- last update;
+- quick trip access.
+
+Avoid decorative charts with no operational value.
+
+Useful charts may include:
+
+- trips by day;
+- average delay;
+- completed versus cancelled trips;
+- GPS reliability.
+
+## 9.2 Buses management
+
+Route:
+
+`/admin/buses`
+
+Functions:
+
+- list buses;
+- search;
+- filter active/inactive;
+- create bus;
+- edit bus;
+- deactivate bus;
+- view current assignment;
+- view recent trip history.
+
+Bus form:
+
+- fleet number;
+- license plate;
+- display name;
+- capacity;
+- active state;
+- notes.
+
+Do not hard-delete a bus that has historical references.
+
+## 9.3 Stops management
+
+Route:
+
+`/admin/stops`
+
+Functions:
+
+- list stops;
+- map view;
+- create stop;
+- edit stop;
+- deactivate stop;
+- search;
+- coordinate selection from map;
+- manual latitude/longitude entry;
+- validation.
+
+Stop form:
+
+- code;
+- name;
+- description;
+- address;
+- geographic point;
+- active state.
+
+When editing coordinates, show the marker on the map.
+
+## 9.4 Routes management
+
+Route:
+
+`/admin/routes`
+
+Functions:
+
+- create route;
+- edit route;
+- deactivate route;
+- manage route directions;
+- assign route color;
+- preview on map.
+
+Route detail page should allow managing directions.
+
+For each direction:
+
+- name;
+- origin;
+- destination;
+- active state;
+- ordered stop list;
+- optional route geometry.
+
+### Route stop editor
+
+Implement a usable ordered-list editor.
+
+Allow:
+
+- adding stops;
+- removing stops;
+- drag-and-drop reordering;
+- editing planned travel offsets;
+- marking timepoint stops;
+- validating duplicate stops;
+- saving the final sequence.
+
+Do not allow sequence gaps or duplicate sequence numbers.
+
+If drag-and-drop is used, also provide accessible keyboard controls.
+
+## 9.5 Schedule management
+
+Route:
+
+`/admin/schedules`
+
+Functions:
+
+- filter by route;
+- filter by weekday;
+- create departure;
+- edit departure;
+- deactivate departure;
+- duplicate schedule to another weekday;
+- show validity date range.
+
+Schedule form:
+
+- route direction;
+- weekday;
+- departure time;
+- valid from;
+- valid until;
+- active state.
+
+Prevent duplicate entries.
+
+## 9.6 Users and drivers
+
+Route:
+
+`/admin/users`
+
+Functions:
+
+- list profiles;
+- search by name or email where safely available;
+- filter by role;
+- filter active/inactive;
+- change role through protected admin RPC;
+- activate/deactivate profile;
+- open driver details.
+
+Do not manipulate Supabase Auth users directly from an unprivileged frontend request.
+
+Use:
+
+- protected RPC;
+- secure server endpoint;
+- Supabase Edge Function with service-role access;
+
+depending on the existing backend design.
+
+Never place the service-role key in the browser.
+
+## 9.7 Driver-bus assignments
+
+Route:
+
+`/admin/assignments`
+
+Functions:
+
+- assign driver to bus;
+- set assignment start and end;
+- view current active assignments;
+- prevent overlapping assignments;
+- deactivate assignment.
+
+Show clear validation errors returned by the database.
+
+## 9.8 Trips management
+
+Route:
+
+`/admin/trips`
+
+Functions:
+
+- list trips;
+- filter by date;
+- filter by route;
+- filter by driver;
+- filter by bus;
+- filter by status;
+- create trip;
+- assign route direction;
+- assign driver;
+- assign bus;
+- set planned departure;
+- cancel trip;
+- correct trip;
+- view trip details;
+- view location history if authorized.
+
+Trip details page:
+
+- operational summary;
+- route;
+- driver;
+- bus;
+- planned and actual times;
+- current status;
+- current map location;
+- location freshness;
+- ordered stop progress;
+- delay;
+- administrative notes;
+- audit timeline.
+
+Use confirmation dialogs for cancellation and administrative correction.
+
+## 9.9 Admin live operations page
+
+Route:
+
+`/admin/operations`
+
+This page should show:
+
+- full live map;
+- all active buses;
+- delayed trips;
+- stale GPS warnings;
+- next stops;
+- trip status controls where allowed;
+- quick access to trip details.
+
+Desktop layout:
+
+- map occupying most of the screen;
+- collapsible operations panel.
+
+Mobile layout:
+
+- full-width map;
+- bottom sheet with trip list.
+
+## 9.10 Audit log
+
+Route:
+
+`/admin/audit`
+
+Show:
+
+- actor;
+- action;
+- entity type;
+- entity;
+- timestamp;
+- changed fields.
+
+Use expandable rows for old/new JSON data.
+
+Do not load the entire audit log at once. Use pagination.
+
+# 10. Shared components
+
+Create reusable components instead of duplicating UI.
+
+Suggested components:
+
+- `AppSidebar`;
+- `AppHeader`;
+- `MobileBottomNavigation`;
+- `PageHeader`;
+- `StatusBadge`;
+- `RouteBadge`;
+- `BusCard`;
+- `TripCard`;
+- `StopCard`;
+- `ArrivalTime`;
+- `LocationFreshness`;
+- `LiveIndicator`;
+- `EmptyState`;
+- `ErrorState`;
+- `LoadingSkeleton`;
+- `ConfirmDialog`;
+- `FormField`;
+- `DataTable`;
+- `PaginationControls`;
+- `MapView`;
+- `BusMarker`;
+- `StopMarker`;
+- `RoutePolyline`;
+- `TripProgress`;
+- `StopTimeline`;
+- `ConnectionStatus`;
+- `RoleGuard`;
+- `PermissionDenied`.
+
+Do not create one enormous page component containing all business logic.
+
+# 11. State management and data fetching
+
+Prefer composables for feature logic.
+
+Suggested composables:
+
+- `useAuth`;
+- `useProfile`;
+- `useRole`;
+- `useRoutes`;
+- `useStops`;
+- `useSchedules`;
+- `useTrips`;
+- `useLiveLocations`;
+- `useTripRealtime`;
+- `useDriverTracking`;
+- `useFavourites`;
+- `usePermissions`;
+- `useConnectivity`;
+- `usePagination`.
+
+Use Pinia only for state shared across many unrelated pages, such as:
+
+- current authenticated profile;
+- selected route;
+- global notification state.
+
+Avoid storing all fetched database records globally.
+
+Use:
+
+- explicit loading state;
+- explicit empty state;
+- explicit error state;
+- subscription cleanup;
+- abortable requests where useful.
+
+Prevent duplicate Realtime subscriptions.
+
+Unsubscribe when a component is unmounted or when the selected trip changes.
+
+# 12. Supabase integration
+
+Create a properly typed Supabase client.
+
+Generate or maintain TypeScript database types.
+
+Do not use `any` for database rows.
+
+Organize queries in a service layer or feature composables.
+
+Example structure:
+
+app/
+components/
+composables/
+layouts/
+middleware/
+pages/
+services/
+stores/
+types/
+utils/
+
+Keep direct Supabase calls out of purely presentational components.
+
+Use database views intended for safe public/student access where available.
+
+Use protected RPC functions for:
+
+- starting a driver trip;
+- changing driver trip status;
+- submitting GPS locations;
+- updating stop progress;
+- administrative role changes;
+- any operation that requires cross-table validation.
+
+Do not bypass RPC workflows by directly modifying protected tables.
+
+# 13. Realtime behavior
+
+Subscribe only to the data currently required.
+
+Student live map:
+
+- subscribe to active live locations;
+- subscribe to relevant trip status changes;
+- subscribe to relevant stop prediction changes.
+
+Driver active trip:
+
+- subscribe to the driver’s current trip;
+- do not subscribe to all system trips.
+
+Admin operations:
+
+- subscribe to active trips and live locations;
+- filter client-side only after applying sensible database-level selection where possible.
+
+Handle:
+
+- subscription connected;
+- subscription reconnecting;
+- subscription failed;
+- duplicate update;
+- out-of-order location;
+- stale position.
+
+Use smooth visual interpolation for map markers, but preserve the timestamp of the actual server data.
+
+Never fabricate movement when no fresh GPS points are received.
+
+# 14. ETA presentation
+
+Advanced ETA calculation may be performed by an Edge Function or backend process.
+
+The frontend should display the prediction stored in the database.
+
+Clearly distinguish:
+
+- scheduled time;
+- predicted time;
+- actual arrival;
+- current delay.
+
+Do not show false precision.
+
+Prefer:
+
+- “5 min”;
+- “Around 14:35”;
+- “Delayed by 7 min”;
+
+rather than displaying an unreliable second-level prediction.
+
+If no prediction exists, fall back to the schedule and label it as scheduled.
+
+# 15. Forms and validation
+
+All forms must use:
+
+- client validation;
+- database validation;
+- understandable error messages;
+- loading states;
+- disabled submission during requests;
+- success feedback.
+
+Use Zod schemas.
+
+Examples of validations:
+
+- required names;
+- positive capacity;
+- valid latitude and longitude;
+- valid weekday;
+- valid schedule dates;
+- valid trip times;
+- no duplicate stop sequence;
+- no invalid driver role;
+- no inactive bus assignment.
+
+Database errors should be mapped to user-friendly messages.
+
+Do not display raw PostgreSQL errors directly to ordinary users.
+
+Admin debugging may log technical details only in development.
+
+# 16. Accessibility
+
+Meet basic WCAG accessibility requirements.
+
+Include:
+
+- semantic HTML;
+- keyboard navigation;
+- visible focus states;
+- proper labels;
+- accessible dialogs;
+- sufficient color contrast;
+- screen-reader text for icon-only buttons;
+- reduced-motion support;
+- accessible form errors.
+
+Do not use clickable `div` elements when a button or link is appropriate.
+
+Maps must not be the only way to access route and stop information.
+
+All important map information must also be available in a list or panel.
+
+# 17. Performance
+
+Apply the following performance principles:
+
+- lazy-load the map component;
+- avoid loading map libraries on pages without maps;
+- use route-level code splitting;
+- paginate admin tables;
+- avoid loading full GPS history by default;
+- query only required columns;
+- do not subscribe to location history;
+- debounce search;
+- cache stable reference data carefully;
+- avoid excessive watchers;
+- avoid repeated profile queries;
+- virtualize long lists only when necessary;
+- compress and optimize images;
+- use skeleton loading instead of layout jumps.
+
+Location history must be fetched:
+
+- only for authorized admin pages;
+- only for a selected trip;
+- only for a limited time range;
+- with pagination or a record limit.
+
+# 18. Security
+
+Follow these requirements strictly:
+
+1. Never expose the Supabase service-role key.
+2. Never trust a client-provided role.
+3. Never trust a client-provided driver ID.
+4. Never use frontend guards as the only authorization layer.
+5. Do not disable RLS.
+6. Do not use broad database policies to make development easier.
+7. Use RPC functions for protected operational actions.
+8. Validate every route parameter.
+9. Sanitize uploaded file names if uploads are introduced.
+10. Restrict avatar uploads by MIME type and size.
+11. Do not log access tokens.
+12. Do not put sensitive user data into localStorage.
+13. Handle session expiration safely.
+14. Do not expose complete GPS history to students.
+15. Do not expose administrative notes through student queries.
+16. Do not allow drivers to modify completed or cancelled trips.
+17. Do not allow stale location updates to replace newer locations.
+18. Do not silently ignore authorization failures.
+19. Do not use service-role API calls from Nuxt client code.
+20. Avoid rendering unsanitized HTML.
+
+# 19. Error and offline states
+
+Create a global error-handling approach.
+
+Handle:
+
+- network unavailable;
+- Supabase unavailable;
+- authentication expired;
+- permission denied;
+- record not found;
+- Realtime disconnected;
+- GPS permission denied;
+- GPS unavailable;
+- stale bus location;
+- failed location submission;
+- trip already started;
+- trip already completed;
+- assignment conflict.
+
+Provide actions such as:
+
+- retry;
+- sign in again;
+- return to dashboard;
+- open device settings guidance;
+- contact administrator.
+
+Do not show a blank screen after an exception.
+
+# 20. Notifications and feedback
+
+Use toast notifications for:
+
+- successful saves;
+- favourite added;
+- favourite removed;
+- trip started;
+- trip completed;
+- location connection restored;
+- recoverable errors.
+
+Do not use toast notifications for information that requires permanent visibility, such as:
+
+- active delay;
+- GPS disconnected;
+- stale location;
+- current trip status.
+
+Those should remain visible in the interface.
+
+# 21. PWA requirements
+
+Configure the application as an installable PWA.
+
+Include:
+
+- manifest;
+- app icons;
+- theme color;
+- offline fallback page;
+- install metadata;
+- mobile-safe layout;
+- proper viewport behavior.
+
+Do not claim that the PWA can reliably perform unlimited background GPS tracking on all mobile operating systems.
+
+Document browser limitations.
+
+# 22. Project structure
+
+Use a clean feature-oriented structure.
+
+Suggested structure:
+
+app/
+  assets/
+  components/
+    admin/
+    driver/
+    map/
+    shared/
+    student/
+  composables/
+  layouts/
+  middleware/
+  pages/
+    app/
+    driver/
+    admin/
+  plugins/
+  services/
+    supabase/
+  stores/
+  types/
+  utils/
+server/
+  api/
+  middleware/
+supabase/
+  migrations/
+  functions/
+public/
+
+Use separate layouts:
+
+- `auth`;
+- `student`;
+- `driver`;
+- `admin`.
+
+# 23. Testing
+
+Add meaningful tests for critical workflows.
+
+At minimum test:
+
+## Authentication
+
+- unauthenticated redirect;
+- role redirect;
+- inactive user handling.
+
+## Student
+
+- student cannot open admin routes;
+- favourites belong to the current user;
+- live trip data renders correctly;
+- scheduled and predicted times are distinguished.
+
+## Driver
+
+- assigned trip can be started;
+- another driver’s trip cannot be started;
+- GPS tracking begins after trip start;
+- GPS tracking stops after completion;
+- stale GPS data is rejected or ignored;
+- failed location submission is visible;
+- completed trip cannot be edited.
+
+## Administrator
+
+- route creation;
+- route-stop ordering;
+- schedule validation;
+- driver assignment conflict;
+- trip creation;
+- cancellation confirmation.
+
+Use unit tests for utilities and component tests for key UI.
+
+Use end-to-end tests for role-based workflows when feasible.
+
+# 24. Implementation order
+
+Do not attempt to implement every page in one uncontrolled pass.
+
+Work in the following phases.
+
+## Phase 1: Foundation
+
+1. Inspect the repository.
+2. Inspect the Supabase migration.
+3. Identify the exact schema and RPC names.
+4. Configure Nuxt, TypeScript, Tailwind, and Supabase.
+5. Create database types.
+6. Implement authentication.
+7. Implement profile loading.
+8. Implement role middleware.
+9. Create layouts.
+10. Create the base light design system.
+
+## Phase 2: Student MVP
+
+1. Student dashboard.
+2. Active trip cards.
+3. Routes list.
+4. Route details.
+5. Stops list.
+6. Stop details.
+7. Live map.
+8. Realtime subscriptions.
+9. Favourites.
+10. Schedule.
+
+## Phase 3: Driver MVP
+
+1. Driver dashboard.
+2. Assigned-trip details.
+3. Start-trip RPC integration.
+4. GPS permission flow.
+5. GPS upload RPC integration.
+6. Connection state.
+7. Stop progress.
+8. Delay controls.
+9. Complete-trip flow.
+10. Offline retry behavior.
+
+## Phase 4: Admin MVP
+
+1. Admin dashboard.
+2. Buses CRUD.
+3. Stops CRUD with map.
+4. Routes CRUD.
+5. Route-direction editor.
+6. Ordered stop editor.
+7. Schedule management.
+8. User role management.
+9. Assignments.
+10. Trips management.
+11. Live operations page.
+12. Audit log.
+
+## Phase 5: Quality
+
+1. Empty states.
+2. Error handling.
+3. Accessibility.
+4. Responsive corrections.
+5. Performance.
+6. Security review.
+7. Testing.
+8. PWA support.
+9. Documentation.
+
+# 25. First implementation task
+
+Begin by doing the following:
+
+1. Inspect the entire repository.
+2. Inspect all Supabase migration files.
+3. Produce a concise architecture summary.
+4. List the exact database tables, views, enums, and RPC functions relevant to the frontend.
+5. Identify any mismatch between the existing schema and this product specification.
+6. Create the base project structure.
+7. Configure Supabase safely.
+8. Implement session handling and profile loading.
+9. Implement role-based middleware.
+10. Build the authentication pages.
+11. Build the shared light design system.
+12. Build the student application shell.
+13. Implement the student dashboard using real Supabase data.
+14. Do not move to the driver and admin modules until the student foundation works.
+
+After each phase:
+
+- run type checking;
+- run linting;
+- run tests if present;
+- fix errors before proceeding;
+- summarize changed files;
+- explain architectural decisions;
+- list remaining tasks.
+
+# 26. Coding quality requirements
+
+The implementation must:
+
+- use TypeScript;
+- avoid `any`;
+- use clear names;
+- use small focused components;
+- separate UI from data access;
+- avoid duplicated query logic;
+- clean up Realtime subscriptions;
+- handle loading and error states;
+- use real database data;
+- use protected RPC functions;
+- preserve RLS security;
+- include useful comments only where logic is not obvious;
+- avoid unnecessary abstractions;
+- avoid placeholder-only components;
+- avoid leaving broken routes;
+- avoid large monolithic files;
+- avoid silently swallowing errors.
+
+Do not redesign the database merely to make frontend code easier.
+
+Do not generate fake data inside production components.
+
+Temporary development fixtures must be isolated and easy to remove.
+
+# 27. Definition of done
+
+The MVP is complete when:
+
+- users can authenticate;
+- users are redirected based on role;
+- students can view active trips;
+- students can view live bus positions;
+- students can view routes and stops;
+- students can view schedules and ETA;
+- students can manage favourites;
+- drivers can view assigned trips;
+- drivers can start a trip;
+- drivers can submit GPS safely;
+- drivers can update trip progress;
+- drivers can complete a trip;
+- administrators can manage transport data;
+- administrators can create and assign trips;
+- Realtime updates work;
+- RLS remains enabled;
+- unauthorized actions fail;
+- the UI is fully responsive;
+- the application uses a modern light design;
+- important workflows have meaningful error states;
+- no service-role key is exposed;
+- no protected operation relies only on frontend validation.
+
+Start with the repository and database inspection, then implement Phase 1 and the student MVP using real Supabase data.
