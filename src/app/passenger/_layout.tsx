@@ -17,7 +17,7 @@ export default function PassengerLayout() {
       <Stack.Screen 
         name="index" 
         options={{ 
-          title: 'Campus Transit',
+          headerShown: false,
         }} 
       />
     </Stack>

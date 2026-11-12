@@ -1,5 +1,8 @@
-import React from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
+import React, { useRef, useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { useTheme } from '../context/ThemeContext';
+import { SelectionSheet } from './SelectionSheet';
 
 export interface RouteItem {
   id: string;
@@ -14,60 +17,46 @@ interface RouteTabSelectorProps {
   onSelectRoute: (route: RouteItem) => void;
 }
 
-export const RouteTabSelector: React.FC<RouteTabSelectorProps> = ({
-  routes,
-  selectedRouteId,
-  onSelectRoute,
-}) => {
+export function RouteTabSelector({ routes, selectedRouteId, onSelectRoute }: RouteTabSelectorProps) {
+  const { colors } = useTheme();
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<View>(null);
+  const [anchorTop, setAnchorTop] = useState<number>();
+  const selected = routes.find((route) => route.id === selectedRouteId);
+
   return (
-    <View style={styles.tabContainer}>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.scrollTabs}>
-        {routes.map((route) => {
-          const isSelected = selectedRouteId === route.id;
-          return (
-            <TouchableOpacity
-              key={route.id}
-              style={[styles.tabItem, isSelected && styles.activeTabItem]}
-              onPress={() => onSelectRoute(route)}
-            >
-              <Text style={[styles.tabText, isSelected && styles.activeTabText]}>
-                {route.name}
-              </Text>
-            </TouchableOpacity>
-          );
+    <>
+      <Pressable
+        ref={triggerRef}
+        style={styles.trigger}
+        onPress={() => triggerRef.current?.measureInWindow((_x, y, _width, height) => {
+          setAnchorTop(y + height + 8);
+          setOpen(true);
         })}
-      </ScrollView>
-    </View>
+        accessibilityRole="button"
+        accessibilityLabel={`Route: ${selected?.name || 'Select route'}`}
+        accessibilityState={{ expanded: open }}
+        aria-expanded={open}
+      >
+        <View style={[styles.routeMark, { backgroundColor: selected?.color || colors.borderStrong }]} />
+        <Text style={[styles.name, { color: colors.text }]} numberOfLines={1}>{selected?.name || 'Select route'}</Text>
+        <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={17} color={colors.subtext} />
+      </Pressable>
+      <SelectionSheet
+        visible={open}
+        anchorTop={anchorTop}
+        title="Choose route"
+        items={routes.map((route) => ({ id: route.id, label: route.name, color: route.color }))}
+        selectedId={selectedRouteId}
+        onSelect={(id) => { const route = routes.find((item) => item.id === id); if (route) onSelectRoute(route); }}
+        onClose={() => setOpen(false)}
+      />
+    </>
   );
-};
+}
 
 const styles = StyleSheet.create({
-  tabContainer: {
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: '#E2E8F0',
-    backgroundColor: '#FFFFFF',
-  },
-  scrollTabs: {
-    paddingHorizontal: 16,
-    gap: 8,
-  },
-  tabItem: {
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 20,
-    backgroundColor: '#F1F5F9',
-  },
-  activeTabItem: {
-    backgroundColor: '#2563EB',
-  },
-  tabText: {
-    color: '#64748B',
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  activeTabText: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-  },
+  trigger: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 12, paddingLeft: 16, paddingRight: 12 },
+  routeMark: { width: 4, height: 22, borderRadius: 2 },
+  name: { flex: 1, fontSize: 16, fontWeight: '600', letterSpacing: -0.3 },
 });

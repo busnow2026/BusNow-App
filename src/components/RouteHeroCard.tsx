@@ -1,5 +1,6 @@
 import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
+import { useTheme } from '../context/ThemeContext';
 
 interface RouteHeroCardProps {
   routeName: string;
@@ -8,6 +9,7 @@ interface RouteHeroCardProps {
   nextStop: string;
   liveSpeed?: number;
   isLive: boolean;
+  compact?: boolean;
 }
 
 export const RouteHeroCard: React.FC<RouteHeroCardProps> = ({
@@ -17,9 +19,29 @@ export const RouteHeroCard: React.FC<RouteHeroCardProps> = ({
   nextStop,
   liveSpeed,
   isLive,
+  compact = false,
 }) => {
+  const { colors, isDark } = useTheme();
+
+  if (compact) {
+    return (
+      <View style={[styles.compactCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+        <View style={styles.compactLeft}>
+          <View style={[styles.pulseDot, !isLive && styles.pulseStandby]} />
+          <Text style={[styles.compactBusText, { color: colors.text }]}>{busNumber}</Text>
+          {isLive && liveSpeed !== undefined && (
+            <Text style={[styles.compactSpeedText, { color: colors.subtext }]}>• {liveSpeed} km/h</Text>
+          )}
+        </View>
+        <View style={styles.compactRight}>
+          <Text style={[styles.compactEtaText, { color: colors.primary }]}>{eta}</Text>
+        </View>
+      </View>
+    );
+  }
+
   return (
-    <View style={styles.heroCard}>
+    <View style={[styles.heroCard, { backgroundColor: colors.primaryButton, shadowColor: colors.primaryButton }]}>
       <View style={styles.heroHeader}>
         <Text style={styles.routeNameText}>{routeName}</Text>
         <View style={styles.heroBadge}>
@@ -29,10 +51,10 @@ export const RouteHeroCard: React.FC<RouteHeroCardProps> = ({
 
       <View style={styles.etaContainer}>
         <Text style={styles.heroValue}>{eta}</Text>
-        <Text style={styles.etaLabel}>ESTIMATED ARRIVAL</Text>
+        <Text style={[styles.etaLabel, { color: isDark ? 'rgba(255, 255, 255, 0.7)' : '#93C5FD' }]}>ESTIMATED ARRIVAL</Text>
       </View>
 
-      <Text style={styles.heroNextStop}>Next Stop: {nextStop}</Text>
+      <Text style={[styles.heroNextStop, { color: isDark ? 'rgba(255, 255, 255, 0.85)' : '#DBEAFE' }]}>Next Stop: {nextStop}</Text>
 
       <View style={styles.heroFooter}>
         <View style={[styles.pulseDot, !isLive && styles.pulseStandby]} />
@@ -48,10 +70,8 @@ export const RouteHeroCard: React.FC<RouteHeroCardProps> = ({
 
 const styles = StyleSheet.create({
   heroCard: {
-    backgroundColor: '#2563EB',
     borderRadius: 24,
     padding: 22,
-    shadowColor: '#2563EB',
     shadowOffset: { width: 0, height: 8 },
     shadowOpacity: 0.25,
     shadowRadius: 16,
@@ -88,13 +108,11 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   etaLabel: {
-    color: '#93C5FD',
     fontSize: 10,
     fontWeight: '800',
     letterSpacing: 1,
   },
   heroNextStop: {
-    color: '#DBEAFE',
     fontSize: 14,
     lineHeight: 18,
     marginTop: 6,
@@ -113,14 +131,49 @@ const styles = StyleSheet.create({
     width: 8,
     height: 8,
     borderRadius: 4,
-    backgroundColor: '#4ADE80',
+    backgroundColor: '#10B981',
   },
   pulseStandby: {
-    backgroundColor: '#FBBF24',
+    backgroundColor: '#F59E0B',
   },
   heroFooterText: {
     color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '700',
+  },
+  // Compact Floating Card Styles
+  compactCard: {
+    borderRadius: 18,
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    borderWidth: 1,
+    shadowColor: '#090D1A',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.05,
+    shadowRadius: 16,
+    elevation: 4,
+  },
+  compactLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  compactBusText: {
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  compactSpeedText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  compactRight: {
+    alignItems: 'flex-end',
+  },
+  compactEtaText: {
+    fontSize: 18,
+    fontWeight: '900',
   },
 });

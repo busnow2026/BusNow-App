@@ -1,533 +1,453 @@
-import React, { useEffect, useState, useRef } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Alert, TextInput } from 'react-native';
+import React, { useEffect, useState, useRef, useMemo } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Alert, TextInput, Linking, ActivityIndicator, KeyboardAvoidingView, Platform } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '../../lib/supabase';
-import { startGPSBroadcast, stopGPSBroadcast } from '../../services/locationService';
+import {
+  startGPSBroadcast,
+  stopGPSBroadcast,
+  getActiveTrackingContext,
+  addLocationListener,
+  requestLocationPermissions
+} from '../../services/locationService';
 import { RouteItem } from '../../components/RouteTabSelector';
-import { SettingsModal } from '../../components/SettingsModal';
+import { SelectionSheet } from '../../components/SelectionSheet';
+import { TransitMetrics } from '../../components/TransitMetrics';
+import { CampusMapView, MapStop, LiveShuttleLocation } from '../../components/CampusMapView';
+import { CampusStop } from '../../components/StopTimelineList';
+import { useRouter } from 'expo-router';
+import { useTheme } from '../../context/ThemeContext';
+import { getOrFetchRoutes, getOrFetchStopsForRoute, getCachedStopsForRouteSync } from '../../services/transitCache';
 
 const DEFAULT_BUSES = ['Bus #101', 'Bus #102', 'Bus #103', 'Tunus Express #201'];
+const MAX_VEHICLE_NAME_LENGTH = 24;
 
 export default function DriverScreen() {
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const { colors } = useTheme();
+
   const [routes, setRoutes] = useState<RouteItem[]>([]);
   const [selectedRoute, setSelectedRoute] = useState<RouteItem | null>(null);
   const [busNumber, setBusNumber] = useState<string>('Bus #101');
+  const [isCustomBus, setIsCustomBus] = useState<boolean>(false);
+  const [picker, setPicker] = useState<'route' | 'vehicle'>('route');
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [lastLocationAt, setLastLocationAt] = useState<number | null>(null);
+  const [now, setNow] = useState(Date.now());
+
   const [isTracking, setIsTracking] = useState<boolean>(false);
   const [activeShiftId, setActiveShiftId] = useState<string | null>(null);
-  const [currentSpeed, setCurrentSpeed] = useState<number>(0);
-  const [showSettings, setShowSettings] = useState<boolean>(false);
-  const realtimeChannelRef = useRef<any>(null);
+  const [currentSpeed, setCurrentSpeed] = useState<number | null>(null);
+  const [currentCoords, setCurrentCoords] = useState<{ latitude: number; longitude: number; heading: number } | null>(null);
+  const [stops, setStops] = useState<CampusStop[]>([]);
+  const [isProcessing, setIsProcessing] = useState<boolean>(false);
+  const isProcessingRef = useRef<boolean>(false);
+  const stopsRequestId = useRef(0);
 
   useEffect(() => {
     fetchRoutes();
 
-    // Create a persistent channel for the lifetime of DriverScreen
-    const channel = supabase.channel('global_bus_tracking');
-    channel.subscribe();
-    realtimeChannelRef.current = channel;
+    // Rehydrate active shift if driver reopened app
+    const restoreActiveShift = async () => {
+      const activeCtx = await getActiveTrackingContext();
+      if (activeCtx) {
+        setActiveShiftId(activeCtx.shiftId);
+        setBusNumber(activeCtx.busNumber?.slice(0, MAX_VEHICLE_NAME_LENGTH) || 'Bus #101');
+        setIsCustomBus(!DEFAULT_BUSES.includes(activeCtx.busNumber || 'Bus #101'));
+        setIsTracking(true);
+      }
+    };
+    restoreActiveShift();
+
+    // Real-time location stream for speedometer and map tracking
+    const unsub = addLocationListener((loc) => {
+      setCurrentSpeed(loc.coords.speed != null && loc.coords.speed >= 0 ? Math.round(loc.coords.speed * 3.6) : null);
+      setLastLocationAt(Date.now());
+      setCurrentCoords({
+        latitude: loc.coords.latitude,
+        longitude: loc.coords.longitude,
+        heading: loc.coords.heading || 0,
+      });
+    });
 
     return () => {
-      if (realtimeChannelRef.current) {
-        supabase.removeChannel(realtimeChannelRef.current);
-      }
-      stopGPSBroadcast(); // Prevent background GPS leaks if driver leaves screen
+      unsub();
     };
   }, []);
 
+  // Fetch stops whenever selected route changes
+  useEffect(() => {
+    if (selectedRoute) {
+      const syncStops = getCachedStopsForRouteSync(selectedRoute.id, selectedRoute.code);
+      setStops(syncStops || []);
+      loadStops(selectedRoute.id, selectedRoute.code);
+    }
+  }, [selectedRoute?.id]);
+
+  const loadStops = async (routeId: string, routeCode?: string) => {
+    const requestId = ++stopsRequestId.current;
+    try {
+      const data = await getOrFetchStopsForRoute(routeId, routeCode);
+      if (requestId === stopsRequestId.current) setStops(data || []);
+    } catch (e) {
+      // ignore
+    }
+  };
+
   const fetchRoutes = async () => {
     try {
-      const { data } = await supabase
-        .from('routes')
-        .select('id, name, code, color');
-
+      const data = await getOrFetchRoutes();
       if (data && data.length > 0) {
         setRoutes(data);
+        const activeCtx = await getActiveTrackingContext();
+        if (activeCtx) {
+          const match = data.find((r) => r.id === activeCtx.routeId);
+          if (match) {
+            setSelectedRoute(match);
+            return;
+          }
+        }
         setSelectedRoute(data[0]);
-      } else {
-        throw new Error('No routes');
       }
     } catch (e) {
-      const fallbackRoutes: RouteItem[] = [
-        { id: '11111111-1111-1111-1111-111111111111', name: 'Main Campus Ring', code: 'MAIN_RING', color: '#2563EB' },
-        { id: '22222222-2222-2222-2222-222222222222', name: 'East Campus Ring', code: 'EAST_RING', color: '#16A34A' },
-        { id: '33333333-3333-3333-3333-333333333333', name: 'Tunus Express', code: 'TUNUS_EXPRESS', color: '#DC2626' },
-      ];
-      setRoutes(fallbackRoutes);
-      setSelectedRoute(fallbackRoutes[0]);
+      // handled by cache fallback
+    }
+  };
+
+  const mapStops: MapStop[] = useMemo(() => {
+    return (stops || [])
+      .filter((s) => s.latitude !== undefined && s.longitude !== undefined)
+      .map((s) => ({
+        id: s.id,
+        name: s.name,
+        latitude: s.latitude!,
+        longitude: s.longitude!,
+      }));
+  }, [stops]);
+
+  const safeBusNumber = useMemo(() => {
+    const trimmed = (busNumber || 'Bus #101').trim();
+    return trimmed.length > MAX_VEHICLE_NAME_LENGTH
+      ? trimmed.slice(0, MAX_VEHICLE_NAME_LENGTH)
+      : trimmed;
+  }, [busNumber]);
+
+  const driverShuttle: LiveShuttleLocation | null = useMemo(() => {
+    if (!currentCoords) return null;
+    return {
+      id: activeShiftId || 'driver-vehicle',
+      busNumber: safeBusNumber,
+      latitude: currentCoords.latitude,
+      longitude: currentCoords.longitude,
+      heading: currentCoords.heading,
+      speed: currentSpeed == null ? undefined : currentSpeed / 3.6,
+      routeId: selectedRoute?.id,
+    };
+  }, [currentCoords, activeShiftId, safeBusNumber, currentSpeed, selectedRoute?.id]);
+
+  const executeStartShift = async (route: RouteItem, busNum: string) => {
+    isProcessingRef.current = true;
+    setIsProcessing(true);
+
+    const validatedBusNum = busNum.trim().slice(0, MAX_VEHICLE_NAME_LENGTH) || 'Bus #101';
+
+    try {
+      try {
+        await supabase
+          .from('active_shifts')
+          .update({ is_active: false, ended_at: new Date().toISOString() })
+          .eq('bus_number', validatedBusNum)
+          .eq('is_active', true);
+      } catch (e) {
+        // ignore
+      }
+
+      const { data, error } = await supabase
+        .from('active_shifts')
+        .insert([
+          {
+            route_id: route.id,
+            bus_number: validatedBusNum,
+            is_active: true,
+            started_at: new Date().toISOString(),
+          },
+        ])
+        .select();
+
+      if (error) throw error;
+
+      const shiftId = data && data[0] ? data[0].id : `shift-${Date.now()}`;
+      setActiveShiftId(shiftId);
+
+      const result = await startGPSBroadcast({
+        shiftId,
+        routeId: route.id,
+        busNumber: validatedBusNum,
+        routeName: route.name,
+      });
+
+      if (result.success) {
+        setIsTracking(true);
+        setPickerOpen(false);
+      } else {
+        if (shiftId && !shiftId.startsWith('shift-')) {
+          await supabase.from('active_shifts').delete().eq('id', shiftId);
+        }
+        Alert.alert('Error', result.error || 'Failed to start GPS broadcast.');
+      }
+    } catch (e: any) {
+      Alert.alert('Error', e.message || 'Could not start shift.');
+    } finally {
+      isProcessingRef.current = false;
+      setIsProcessing(false);
     }
   };
 
   const toggleShift = async () => {
+    if (isProcessingRef.current) return;
+
     if (!selectedRoute) {
       Alert.alert('Select Route', 'Please select your assigned route before starting your shift.');
       return;
     }
 
     if (!isTracking) {
-      try {
-        const { data } = await supabase
-          .from('active_shifts')
-          .insert([
-            {
-              route_id: selectedRoute.id,
-              bus_number: busNumber,
-              is_active: true,
-              started_at: new Date().toISOString(),
-            },
-          ])
-          .select();
-
-        const shiftId = data && data[0] ? data[0].id : `shift-${Date.now()}`;
-        setActiveShiftId(shiftId);
-
-        const started = await startGPSBroadcast(shiftId, (loc) => {
-          if (loc.coords.speed !== null) {
-            const speedKmh = Math.max(0, Math.round(loc.coords.speed * 3.6));
-            setCurrentSpeed(speedKmh);
-          }
-          if (realtimeChannelRef.current && selectedRoute) {
-            realtimeChannelRef.current.send({
-              type: 'broadcast',
-              event: 'LOCATION_UPDATE',
-              payload: {
-                routeId: selectedRoute.id,
-                latitude: loc.coords.latitude,
-                longitude: loc.coords.longitude,
-                speed: loc.coords.speed || 0,
-                heading: loc.coords.heading || 0,
-                busNumber: busNumber,
-              },
-            });
-          }
-        });
-
-        if (started) {
-          setIsTracking(true);
-
-          // Send SHIFT_STARTED event on persistent channel
-          if (realtimeChannelRef.current) {
-            realtimeChannelRef.current.send({
-              type: 'broadcast',
-              event: 'SHIFT_STARTED',
-              payload: { routeId: selectedRoute.id, busNumber },
-            });
-          }
-
-          Alert.alert('Shift Started 🚀', `Assigned Route: ${selectedRoute.name}\nVehicle ID: ${busNumber}`);
-        } else {
-          Alert.alert('Permission Error', 'Location permissions are required to broadcast GPS.');
-        }
-      } catch (e: any) {
-        setIsTracking(true);
-        Alert.alert('Shift Started', `Assigned Route: ${selectedRoute.name} (${busNumber})`);
+      const { foregroundGranted, backgroundGranted } = await requestLocationPermissions();
+      if (!foregroundGranted) {
+        Alert.alert(
+          'Location Permission Required',
+          'Please allow location access in settings to broadcast coordinates.',
+          [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Settings', onPress: () => Linking.openSettings() },
+          ]
+        );
+        return;
       }
+
+      if (!backgroundGranted) {
+        Alert.alert(
+          'Background Location',
+          'To broadcast coordinates while screen is locked, please set Location permission to "Always" in Settings.',
+          [
+            { text: 'Settings', onPress: () => Linking.openSettings() },
+            { text: 'Continue', onPress: () => executeStartShift(selectedRoute, safeBusNumber) },
+          ]
+        );
+        return;
+      }
+
+      await executeStartShift(selectedRoute, safeBusNumber);
     } else {
-      await stopGPSBroadcast();
+      isProcessingRef.current = true;
+      setIsProcessing(true);
+      try {
+        await stopGPSBroadcast();
 
-      if (activeShiftId && !activeShiftId.startsWith('shift-')) {
-        await supabase
-          .from('active_shifts')
-          .update({ is_active: false, ended_at: new Date().toISOString() })
-          .eq('id', activeShiftId);
+        if (activeShiftId && !activeShiftId.startsWith('shift-')) {
+          const { error } = await supabase
+            .from('active_shifts')
+            .update({ is_active: false, ended_at: new Date().toISOString() })
+            .eq('id', activeShiftId);
+          if (error) throw error;
+        }
+
+        setIsTracking(false);
+        setActiveShiftId(null);
+        setCurrentSpeed(null);
+        setLastLocationAt(null);
+        setCurrentCoords(null);
+      } catch (err: any) {
+        Alert.alert('Error', err?.message || 'Failed to end shift.');
+      } finally {
+        isProcessingRef.current = false;
+        setIsProcessing(false);
       }
-
-      // Send SHIFT_ENDED event on persistent channel
-      if (realtimeChannelRef.current) {
-        realtimeChannelRef.current.send({
-          type: 'broadcast',
-          event: 'SHIFT_ENDED',
-          payload: { routeId: selectedRoute.id, shiftId: activeShiftId },
-        });
-      }
-
-      setIsTracking(false);
-      setActiveShiftId(null);
-      setCurrentSpeed(0);
-      Alert.alert('Shift Completed', 'GPS Broadcasting stopped.');
     }
   };
 
+  useEffect(() => {
+    if (!isTracking) return;
+    const timer = setInterval(() => setNow(Date.now()), 10000);
+    return () => clearInterval(timer);
+  }, [isTracking]);
+
+  const hasRecentLocation = lastLocationAt !== null && now - lastLocationAt < 30000;
+  const canStart = !!selectedRoute && (!isCustomBus || busNumber.trim().length > 0) && !isProcessing;
+
+  const openSettings = () => router.push({ pathname: '/settings', params: { role: 'Driver' } });
+  const confirmEndShift = () => Alert.alert(
+    'End shift?',
+    'Your bus will no longer appear on the passenger map.',
+    [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'End shift', style: 'destructive', onPress: toggleShift },
+    ]
+  );
+
   return (
-    <View style={styles.container}>
-      <View style={styles.topHeader}>
-        <View style={styles.titleRow}>
-          <Ionicons name="car-sport-outline" size={22} color="#2563EB" />
-          <Text style={styles.headerTitle}>Driver Deck</Text>
-        </View>
-        <TouchableOpacity
-          style={styles.settingsBtn}
-          onPress={() => setShowSettings(true)}
-          activeOpacity={0.7}
-        >
-          <Ionicons name="settings-outline" size={20} color="#475569" />
-        </TouchableOpacity>
-      </View>
-
-      <ScrollView style={styles.content} contentContainerStyle={{ paddingBottom: 32, gap: 18 }}>
-        {isTracking ? (
-          <View style={styles.activeCard}>
-            <View style={styles.activeHeader}>
-              <View style={styles.liveBadge}>
-                <View style={styles.pulseDot} />
-                <Text style={styles.liveBadgeText}>LIVE GPS BROADCASTING</Text>
-              </View>
-              <View style={styles.speedBadge}>
-                <Ionicons name="speedometer-outline" size={16} color="#FFFFFF" />
-                <Text style={styles.speedText}>{currentSpeed} km/h</Text>
-              </View>
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
+      {isTracking ? (
+        <View style={StyleSheet.absoluteFill}>
+          <CampusMapView
+            stops={mapStops}
+            routeColor={selectedRoute?.color}
+            liveShuttle={driverShuttle}
+            liveShuttles={driverShuttle ? [driverShuttle] : []}
+            selectedRouteName={selectedRoute?.name}
+            selectedRouteId={selectedRoute?.id}
+            fullScreen
+            showsUserLocation={false}
+            controlsBottomOffset={insets.bottom + 208}
+          />
+          <View style={[styles.floatingTopBar, { top: insets.top + 8, backgroundColor: colors.card, borderColor: colors.border }]}>
+            <View style={styles.dutyLabel}>
+              <View style={[styles.statusDot, { backgroundColor: colors.success }]} />
+              <Text style={[styles.headerTitle, { color: colors.text }]}>On duty</Text>
             </View>
-
-            <Text style={styles.activeTitle}>Active Shift in Progress</Text>
-            
-            {selectedRoute && (
-              <View style={styles.activeRouteBox}>
-                <Text style={styles.activeRouteName}>{selectedRoute.name}</Text>
-                <Text style={styles.activeBusText}>Vehicle: {busNumber}</Text>
-              </View>
-            )}
-
-            <TouchableOpacity
-              style={styles.stopBtn}
-              activeOpacity={0.88}
-              onPress={toggleShift}
-            >
-              <Ionicons name="square" size={16} color="#FFFFFF" style={{ marginRight: 8 }} />
-              <Text style={styles.actionBtnText}>End Shift & Stop GPS</Text>
+            <TouchableOpacity style={styles.settingsBtn} onPress={openSettings} accessibilityRole="button" accessibilityLabel="Settings">
+              <Ionicons name="settings-outline" size={21} color={colors.subtext} />
             </TouchableOpacity>
           </View>
-        ) : (
-          <View style={styles.setupContainer}>
-            <View style={styles.stepBlock}>
-              <Text style={styles.stepTitle}>1. Select Assigned Route</Text>
-              <Text style={styles.stepSubtitle}>Choose the route you are operating today</Text>
-
-              <View style={styles.routesGrid}>
-                {routes.map((route) => {
-                  const isSelected = selectedRoute?.id === route.id;
-                  return (
-                    <TouchableOpacity
-                      key={route.id}
-                      style={[
-                        styles.routeCard,
-                        isSelected && styles.routeCardSelected,
-                      ]}
-                      activeOpacity={0.85}
-                      onPress={() => setSelectedRoute(route)}
-                    >
-                      <View style={styles.routeHeader}>
-                        <View style={[styles.circleIconBg, isSelected && styles.circleIconBgSelected]}>
-                          <Ionicons name="bus-outline" size={20} color={isSelected ? '#2563EB' : '#64748B'} />
-                        </View>
-                        <View style={{ flex: 1 }}>
-                          <Text style={styles.routeName}>{route.name}</Text>
-                          <Text style={styles.routeCode}>{route.code}</Text>
-                        </View>
-                        {isSelected && <Ionicons name="checkmark-circle" size={22} color="#2563EB" />}
-                      </View>
-                    </TouchableOpacity>
-                  );
-                })}
+          <View style={[styles.driverBottomSheet, { backgroundColor: colors.card, borderColor: colors.border, paddingBottom: Math.max(insets.bottom, 16) }]}>
+            <View style={styles.sheetInfoRow}>
+              <View style={[styles.routeMark, { backgroundColor: selectedRoute?.color || colors.primary }]} />
+              <View style={styles.routeInfo}>
+                <Text style={[styles.activeRouteTitle, { color: colors.text }]} numberOfLines={2}>{selectedRoute?.name || 'Assigned route'}</Text>
+                <Text style={[styles.activeBusSubtitle, { color: colors.subtext }]}>{safeBusNumber}</Text>
               </View>
+              <TransitMetrics speedKmh={hasRecentLocation ? currentSpeed : undefined} />
             </View>
-
-            <View style={styles.stepBlock}>
-              <Text style={styles.stepTitle}>2. Select Shuttle Vehicle ID</Text>
-              <Text style={styles.stepSubtitle}>Choose your bus number or enter license plate</Text>
-
-              <View style={styles.busesContainer}>
-                {DEFAULT_BUSES.map((b) => (
-                  <TouchableOpacity
-                    key={b}
-                    style={[styles.busChip, busNumber === b && styles.busChipActive]}
-                    onPress={() => setBusNumber(b)}
-                  >
-                    <Text style={[styles.busChipText, busNumber === b && styles.busChipTextActive]}>{b}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-
-              <View style={styles.manualInputContainer}>
-                <Text style={styles.inputLabel}>Custom Bus ID / Plate Number:</Text>
-                <TextInput
-                  style={styles.textInput}
-                  value={busNumber}
-                  onChangeText={setBusNumber}
-                  placeholder="e.g. 06 BLK 104"
-                  placeholderTextColor="#94A3B8"
-                />
-              </View>
+            <View style={styles.locationRow}>
+              <Ionicons name="location-outline" size={16} color={colors.subtext} />
+              <Text style={[styles.locationText, { color: colors.subtext }]}>{hasRecentLocation ? 'GPS location active' : 'Waiting for GPS signal'}</Text>
             </View>
-
-            <View style={styles.bottomActionContainer}>
-              <TouchableOpacity
-                style={styles.startBtn}
-                activeOpacity={0.88}
-                onPress={toggleShift}
-              >
-                <Ionicons name="play" size={18} color="#FFFFFF" style={{ marginRight: 8 }} />
-                <Text style={styles.actionBtnText}>Start Shift & Broadcast GPS</Text>
-              </TouchableOpacity>
-            </View>
+            <TouchableOpacity
+              style={[styles.stopBtn, { borderColor: colors.borderStrong }, isProcessing && styles.disabled]}
+              onPress={confirmEndShift}
+              disabled={isProcessing}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: isProcessing }}
+              activeOpacity={0.65}
+            >
+              {isProcessing && <ActivityIndicator size="small" color={colors.subtext} />}
+              <Text style={[styles.buttonText, { color: colors.text }]}>{isProcessing ? 'Ending shift…' : 'End shift'}</Text>
+            </TouchableOpacity>
           </View>
-        )}
-      </ScrollView>
-
-      <SettingsModal
-        visible={showSettings}
-        onClose={() => setShowSettings(false)}
-        currentRole="Driver"
+        </View>
+      ) : (
+        <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+          <View style={[styles.setupHeader, { paddingTop: insets.top + 8 }]}>
+            <Text style={[styles.roleLabel, { color: colors.subtext }]}>Driver</Text>
+            <TouchableOpacity style={styles.settingsBtn} onPress={openSettings} accessibilityRole="button" accessibilityLabel="Settings">
+              <Ionicons name="settings-outline" size={21} color={colors.subtext} />
+            </TouchableOpacity>
+          </View>
+          <ScrollView contentContainerStyle={styles.setupContent} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+            <Text accessibilityRole="header" style={[styles.setupTitle, { color: colors.text }]}>Start shift</Text>
+            <View style={[styles.setupFields, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              <TouchableOpacity style={styles.fieldRow} onPress={() => { setPicker('route'); setPickerOpen(true); }} accessibilityRole="button" accessibilityLabel={`Route: ${selectedRoute?.name || 'Choose route'}`}>
+                <View style={styles.fieldContent}>
+                  <Text style={[styles.fieldLabel, { color: colors.subtext }]}>Route</Text>
+                  <Text style={[styles.fieldValue, { color: colors.text }]}>{selectedRoute?.name || 'Choose route'}</Text>
+                </View>
+                <Ionicons name="chevron-forward" size={18} color={colors.subtext} />
+              </TouchableOpacity>
+              <View style={[styles.fieldDivider, { backgroundColor: colors.divider }]} />
+              <TouchableOpacity style={styles.fieldRow} onPress={() => { setPicker('vehicle'); setPickerOpen(true); }} accessibilityRole="button" accessibilityLabel={`Vehicle: ${isCustomBus ? 'Other vehicle' : safeBusNumber}`}>
+                <View style={styles.fieldContent}>
+                  <Text style={[styles.fieldLabel, { color: colors.subtext }]}>Vehicle</Text>
+                  <Text style={[styles.fieldValue, { color: colors.text }]}>{isCustomBus ? 'Other vehicle' : safeBusNumber}</Text>
+                </View>
+                <Ionicons name="chevron-forward" size={18} color={colors.subtext} />
+              </TouchableOpacity>
+              {isCustomBus && (
+                <View style={styles.customField}>
+                  <TextInput
+                    style={[styles.customInput, { backgroundColor: colors.iconBgDefault, borderColor: colors.borderStrong, color: colors.text }]}
+                    value={busNumber}
+                    onChangeText={(value) => setBusNumber(value.slice(0, MAX_VEHICLE_NAME_LENGTH))}
+                    maxLength={MAX_VEHICLE_NAME_LENGTH}
+                    placeholder="Vehicle number or plate"
+                    placeholderTextColor={colors.subtext}
+                    accessibilityLabel="Vehicle number or plate"
+                    autoCorrect={false}
+                    returnKeyType="done"
+                  />
+                </View>
+              )}
+            </View>
+          </ScrollView>
+          <View style={[styles.bottomAction, { paddingBottom: Math.max(insets.bottom, 16) }]}>
+            <TouchableOpacity
+              style={[styles.startBtn, { backgroundColor: colors.primaryButton }, !canStart && styles.disabled]}
+              onPress={toggleShift}
+              disabled={!canStart}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: !canStart }}
+              activeOpacity={0.8}
+            >
+              {isProcessing && <ActivityIndicator size="small" color="#FFFFFF" />}
+              <Text style={[styles.buttonText, { color: '#FFFFFF' }]}>{isProcessing ? 'Starting shift…' : 'Start shift'}</Text>
+              {!isProcessing && <Ionicons name="arrow-forward" size={19} color="#FFFFFF" />}
+            </TouchableOpacity>
+          </View>
+        </KeyboardAvoidingView>
+      )}
+      <SelectionSheet
+        visible={pickerOpen}
+        title={picker === 'route' ? 'Choose route' : 'Choose vehicle'}
+        items={picker === 'route' ? routes.map((route) => ({ id: route.id, label: route.name, color: route.color })) : [...DEFAULT_BUSES.map((bus) => ({ id: bus, label: bus })), { id: 'custom', label: 'Other vehicle' }]}
+        selectedId={picker === 'route' ? selectedRoute?.id : isCustomBus ? 'custom' : busNumber}
+        onSelect={(id) => {
+          if (picker === 'route') {
+            const route = routes.find((item) => item.id === id);
+            if (route) setSelectedRoute(route);
+          } else if (id === 'custom') {
+            setIsCustomBus(true);
+            if (!isCustomBus) setBusNumber('');
+          } else {
+            setIsCustomBus(false);
+            setBusNumber(id);
+          }
+        }}
+        onClose={() => setPickerOpen(false)}
       />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#F8FAFC',
-  },
-  topHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: '#FFFFFF',
-    paddingHorizontal: 20,
-    paddingVertical: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: '#E2E8F0',
-  },
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  headerTitle: {
-    color: '#0F172A',
-    fontSize: 18,
-    fontWeight: '800',
-  },
-  settingsBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
-    backgroundColor: '#F1F5F9',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  content: {
-    padding: 16,
-  },
-  setupContainer: {
-    gap: 20,
-  },
-  stepBlock: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 22,
-    padding: 20,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.03,
-    shadowRadius: 8,
-    elevation: 2,
-  },
-  stepTitle: {
-    color: '#0F172A',
-    fontSize: 16,
-    fontWeight: '800',
-  },
-  stepSubtitle: {
-    color: '#64748B',
-    fontSize: 12,
-    marginTop: 2,
-    marginBottom: 14,
-  },
-  routesGrid: {
-    gap: 10,
-  },
-  routeCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 18,
-    padding: 14,
-    borderWidth: 1.5,
-    borderColor: '#E2E8F0',
-  },
-  routeCardSelected: {
-    borderColor: '#2563EB',
-    backgroundColor: '#EFF6FF',
-  },
-  routeHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  circleIconBg: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: '#F1F5F9',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  circleIconBgSelected: {
-    backgroundColor: '#DBEAFE',
-  },
-  routeName: {
-    color: '#0F172A',
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  routeCode: {
-    color: '#64748B',
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  busesContainer: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginBottom: 14,
-  },
-  busChip: {
-    backgroundColor: '#F1F5F9',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-  },
-  busChipActive: {
-    backgroundColor: '#2563EB',
-    borderColor: '#2563EB',
-  },
-  busChipText: {
-    color: '#475569',
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  busChipTextActive: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-  },
-  manualInputContainer: {
-    marginTop: 4,
-  },
-  inputLabel: {
-    color: '#64748B',
-    fontSize: 12,
-    fontWeight: '600',
-    marginBottom: 6,
-  },
-  textInput: {
-    backgroundColor: '#F8FAFC',
-    borderColor: '#CBD5E1',
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    color: '#0F172A',
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  bottomActionContainer: {
-    marginTop: 4,
-  },
-  startBtn: {
-    backgroundColor: '#2563EB',
-    paddingVertical: 18,
-    borderRadius: 20,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#2563EB',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.3,
-    shadowRadius: 12,
-    elevation: 4,
-  },
-  stopBtn: {
-    backgroundColor: '#DC2626',
-    paddingVertical: 16,
-    borderRadius: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 16,
-  },
-  actionBtnText: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '800',
-  },
-  activeCard: {
-    backgroundColor: '#15803D',
-    borderRadius: 24,
-    padding: 22,
-    shadowColor: '#15803D',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.25,
-    shadowRadius: 16,
-    elevation: 6,
-  },
-  activeHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  liveBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: 'rgba(255, 255, 255, 0.2)',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 12,
-  },
-  pulseDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: '#4ADE80',
-  },
-  liveBadgeText: {
-    color: '#FFFFFF',
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 1,
-  },
-  speedBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  speedText: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '800',
-  },
-  activeTitle: {
-    color: '#FFFFFF',
-    fontSize: 24,
-    fontWeight: '900',
-    marginBottom: 12,
-  },
-  activeRouteBox: {
-    backgroundColor: 'rgba(255, 255, 255, 0.15)',
-    padding: 14,
-    borderRadius: 16,
-    marginBottom: 8,
-  },
-  activeRouteName: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '800',
-  },
-  activeBusText: {
-    color: '#DCFCE7',
-    fontSize: 13,
-    marginTop: 2,
-    fontWeight: '600',
-  },
+  container: { flex: 1 },
+  floatingTopBar: { position: 'absolute', left: 16, right: 16, zIndex: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderRadius: 26, paddingLeft: 20, paddingRight: 4, paddingVertical: 4, borderWidth: StyleSheet.hairlineWidth, shadowColor: '#101820', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.06, shadowRadius: 12, elevation: 3 },
+  dutyLabel: { flexDirection: 'row', alignItems: 'center', gap: 9 },
+  statusDot: { width: 6, height: 6, borderRadius: 3 },
+  headerTitle: { fontSize: 16, fontWeight: '600', letterSpacing: -0.2 },
+  settingsBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  setupHeader: { paddingHorizontal: 24, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  roleLabel: { fontSize: 15, fontWeight: '500' },
+  setupContent: { paddingHorizontal: 24, paddingTop: 28, paddingBottom: 32 },
+  setupTitle: { fontSize: 30, lineHeight: 38, fontWeight: '600', letterSpacing: -0.8, marginBottom: 28 },
+  setupFields: { borderRadius: 20, borderWidth: StyleSheet.hairlineWidth },
+  fieldRow: { flexDirection: 'row', alignItems: 'center', gap: 20, paddingHorizontal: 20, paddingVertical: 20, minHeight: 88 },
+  fieldContent: { flex: 1, gap: 6 },
+  fieldLabel: { fontSize: 13, lineHeight: 18 },
+  fieldValue: { fontSize: 17, lineHeight: 24, fontWeight: '500', letterSpacing: -0.2 },
+  fieldDivider: { height: StyleSheet.hairlineWidth, marginHorizontal: 20 },
+  customField: { paddingHorizontal: 20, paddingBottom: 20 },
+  customInput: { minHeight: 52, borderRadius: 14, borderWidth: 1, paddingHorizontal: 14, fontSize: 16 },
+  bottomAction: { paddingHorizontal: 24, paddingTop: 12 },
+  startBtn: { minHeight: 56, borderRadius: 18, paddingVertical: 16, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12 },
+  buttonText: { fontSize: 16, lineHeight: 22, fontWeight: '600' },
+  disabled: { opacity: 0.45 },
+  driverBottomSheet: { position: 'absolute', left: 0, right: 0, bottom: 0, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderTopWidth: StyleSheet.hairlineWidth, paddingHorizontal: 24, paddingTop: 24, gap: 20, shadowColor: '#101820', shadowOffset: { width: 0, height: -3 }, shadowOpacity: 0.07, shadowRadius: 12, elevation: 12 },
+  sheetInfoRow: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  routeMark: { width: 4, height: 38, borderRadius: 2 },
+  routeInfo: { flex: 1, gap: 4 },
+  activeRouteTitle: { fontSize: 20, lineHeight: 26, fontWeight: '600', letterSpacing: -0.5 },
+  activeBusSubtitle: { fontSize: 14, lineHeight: 20 },
+  locationRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  locationText: { fontSize: 14, lineHeight: 20, flex: 1 },
+  stopBtn: { minHeight: 50, borderRadius: 16, borderWidth: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 12, gap: 10 },
 });

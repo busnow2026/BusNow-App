@@ -17,7 +17,7 @@ export default function DriverLayout() {
       <Stack.Screen 
         name="index" 
         options={{ 
-          title: 'Driver Deck',
+          headerShown: false,
         }} 
       />
     </Stack>

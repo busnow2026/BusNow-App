@@ -8,7 +8,14 @@
     "scheme": "busnow",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "icon": "./assets/expo.icon"
+      "icon": "./assets/expo.icon",
+      "bundleIdentifier": "com.mikhailmushkarenko.busnow",
+      "infoPlist": {
+        "UIBackgroundModes": [
+          "location",
+          "fetch"
+        ]
+      }
     },
     "android": {
       "config": {
@@ -25,7 +32,11 @@
       "predictiveBackGestureEnabled": false,
       "permissions": [
         "android.permission.ACCESS_COARSE_LOCATION",
-        "android.permission.ACCESS_FINE_LOCATION"
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_BACKGROUND_LOCATION",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_LOCATION",
+        "android.permission.WAKE_LOCK"
       ],
       "package": "com.mikhailmushkarenko.busnow"
     },
@@ -38,15 +49,20 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#208AEF",
+          "backgroundColor": "#0B0B0C",
           "image": "./assets/images/splash-icon.png",
-          "imageWidth": 76
+          "imageWidth": 140
         }
       ],
       [
         "expo-location",
         {
-          "locationAlwaysAndWhenInUsePermission": "Allow BusNow to broadcast shuttle GPS position for transit tracking."
+          "locationAlwaysAndWhenInUsePermission": "Allow BusNow to broadcast shuttle GPS position continuously even when the screen is locked or app is in background.",
+          "locationAlwaysPermission": "Allow BusNow to access location in background to keep live shuttle tracking active while driving.",
+          "locationWhenInUsePermission": "Allow BusNow to broadcast shuttle GPS position for passenger tracking.",
+          "isIosBackgroundLocationEnabled": true,
+          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": true
         }
       ]
     ],

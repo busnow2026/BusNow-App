@@ -1,190 +1,81 @@
+import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
-import { View, Text, StyleSheet } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useTheme } from '../context/ThemeContext';
 
 export interface CampusStop {
   id: string;
   name: string;
   timeEta: string;
   status: 'Passed' | 'Next Stop' | 'Scheduled';
+  latitude?: number;
+  longitude?: number;
 }
 
 interface StopTimelineListProps {
   stops: CampusStop[];
   routeName: string;
+  selectedStopId?: string | null;
+  onSelectStop?: (id: string) => void;
 }
 
-export const StopTimelineList: React.FC<StopTimelineListProps> = ({ stops, routeName }) => {
+export function StopTimelineList({ stops, routeName, selectedStopId, onSelectStop }: StopTimelineListProps) {
+  const { colors } = useTheme();
+
+  if (!stops.length) {
+    return (
+      <View style={styles.empty}>
+        <Ionicons name="location-outline" size={24} color={colors.subtext} />
+        <Text style={[styles.emptyTitle, { color: colors.text }]}>Stops unavailable</Text>
+        <Text style={[styles.emptyDescription, { color: colors.subtext }]}>Stops for {routeName} are currently unavailable.</Text>
+      </View>
+    );
+  }
+
   return (
-    <View style={styles.container}>
-      <View style={styles.headerRow}>
-        <Text style={styles.title}>Route Sequence & Stops</Text>
-        <Text style={styles.subTitle}>{routeName}</Text>
-      </View>
-
-      <View style={styles.stopsList}>
-        {stops.map((stop, index) => {
-          const isNext = stop.status === 'Next Stop';
-          const isPassed = stop.status === 'Passed';
-          return (
-            <View key={stop.id} style={[styles.stopRow, isNext && styles.stopRowNext]}>
-              {/* Timeline Indicator */}
-              <View style={styles.timelineCol}>
-                <View
-                  style={[
-                    styles.dot,
-                    isNext && styles.dotNext,
-                    isPassed && styles.dotPassed,
-                  ]}
-                />
-                {index < stops.length - 1 && (
-                  <View style={[styles.line, isPassed && styles.linePassed]} />
-                )}
-              </View>
-
-              {/* Stop Info */}
-              <View style={styles.infoCol}>
-                <Text style={[styles.stopName, isNext && styles.stopNameNext]}>
-                  {stop.name}
-                </Text>
-                <Text style={styles.stopStatus}>
-                  {stop.status} • {stop.timeEta}
-                </Text>
-              </View>
-
-              {/* Status Badge */}
-              <View
-                style={[
-                  styles.badge,
-                  isNext && styles.badgeNext,
-                  isPassed && styles.badgePassed,
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.badgeText,
-                    isNext && styles.badgeTextNext,
-                    isPassed && styles.badgeTextPassed,
-                  ]}
-                >
-                  {stop.status}
-                </Text>
-              </View>
+    <View>
+      {stops.map((stop, index) => {
+        const selected = stop.id === selectedStopId;
+        return (
+          <Pressable
+            key={stop.id}
+            disabled={!onSelectStop}
+            accessibilityRole={onSelectStop ? 'button' : undefined}
+            accessibilityState={{ selected }}
+            accessibilityLabel={`${stop.name}${selected ? ', selected stop' : ''}`}
+            onPress={() => onSelectStop?.(stop.id)}
+            style={({ pressed }) => [styles.row, { backgroundColor: selected || pressed ? colors.iconBgDefault : 'transparent' }]}
+          >
+            <View style={styles.timeline}>
+              {index > 0 && <View style={[styles.line, styles.lineTop, { backgroundColor: colors.borderStrong }]} />}
+              <View style={[styles.dot, { backgroundColor: colors.card, borderColor: selected ? colors.primary : colors.borderStrong }, selected && styles.dotSelected]} />
+              {index < stops.length - 1 && <View style={[styles.line, styles.lineBottom, { backgroundColor: colors.borderStrong }]} />}
             </View>
-          );
-        })}
-      </View>
+            <View style={styles.info}>
+              <Text style={[styles.name, { color: colors.text, fontWeight: selected ? '600' : '400' }]}>{stop.name}</Text>
+              {selected && <Text style={[styles.selectedLabel, { color: colors.subtext }]}>Selected stop</Text>}
+            </View>
+            {selected && <Ionicons name="checkmark" size={19} color={colors.primary} style={styles.check} />}
+          </Pressable>
+        );
+      })}
     </View>
   );
-};
+}
 
 const styles = StyleSheet.create({
-  container: {
-    marginTop: 8,
-  },
-  headerRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 14,
-  },
-  title: {
-    color: '#0F172A',
-    fontSize: 16,
-    fontWeight: '800',
-  },
-  subTitle: {
-    color: '#2563EB',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  stopsList: {
-    gap: 10,
-  },
-  stopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.02,
-    shadowRadius: 6,
-    elevation: 1,
-  },
-  stopRowNext: {
-    borderColor: '#2563EB',
-    backgroundColor: '#EFF6FF',
-  },
-  timelineCol: {
-    alignItems: 'center',
-    marginRight: 14,
-    width: 16,
-  },
-  dot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: '#94A3B8',
-  },
-  dotNext: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    backgroundColor: '#2563EB',
-  },
-  dotPassed: {
-    backgroundColor: '#CBD5E1',
-  },
-  line: {
-    width: 2,
-    height: 22,
-    backgroundColor: '#E2E8F0',
-    marginTop: 4,
-  },
-  linePassed: {
-    backgroundColor: '#CBD5E1',
-  },
-  infoCol: {
-    flex: 1,
-  },
-  stopName: {
-    color: '#0F172A',
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  stopNameNext: {
-    color: '#1E40AF',
-    fontWeight: '800',
-  },
-  stopStatus: {
-    color: '#64748B',
-    fontSize: 12,
-    marginTop: 2,
-  },
-  badge: {
-    backgroundColor: '#F1F5F9',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 10,
-  },
-  badgeNext: {
-    backgroundColor: '#2563EB',
-  },
-  badgePassed: {
-    backgroundColor: '#E2E8F0',
-  },
-  badgeText: {
-    color: '#475569',
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  badgeTextNext: {
-    color: '#FFFFFF',
-  },
-  badgeTextPassed: {
-    color: '#94A3B8',
-  },
+  row: { flexDirection: 'row', alignItems: 'center', minHeight: 64, borderRadius: 10, paddingRight: 12 },
+  timeline: { width: 44, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center' },
+  line: { position: 'absolute', width: 1.5, left: 21.25 },
+  lineTop: { top: 0, bottom: '50%' },
+  lineBottom: { top: '50%', bottom: 0 },
+  dot: { width: 9, height: 9, borderRadius: 5, borderWidth: 2, zIndex: 1 },
+  dotSelected: { width: 13, height: 13, borderRadius: 7, borderWidth: 3 },
+  info: { flex: 1, paddingVertical: 18, gap: 4 },
+  name: { fontSize: 15, lineHeight: 21 },
+  selectedLabel: { fontSize: 13, lineHeight: 18 },
+  check: { marginLeft: 12 },
+  empty: { paddingVertical: 32, alignItems: 'center', gap: 12 },
+  emptyTitle: { fontSize: 16, fontWeight: '600' },
+  emptyDescription: { fontSize: 14, lineHeight: 21, textAlign: 'center' },
 });

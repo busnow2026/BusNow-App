@@ -12,13 +12,16 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../lib/supabase';
+import { useTheme } from '../context/ThemeContext';
 
 type AuthMode = 'sign_in' | 'sign_up';
 type UserRole = 'passenger' | 'driver';
 
 export default function AuthScreen() {
   const router = useRouter();
+  const { colors, isDark } = useTheme();
   const [mode, setMode] = useState<AuthMode>('sign_in');
   const [email, setEmail] = useState<string>('');
   const [password, setPassword] = useState<string>('');
@@ -32,30 +35,60 @@ export default function AuthScreen() {
     checkExistingSession();
   }, []);
 
+  const validateSessionInBackground = async (userId: string, currentRole: UserRole) => {
+    try {
+      // 3.5s timeout race so background validation never hangs indefinitely
+      const validateTask = Promise.all([
+        supabase.auth.getUser(),
+        supabase.from('profiles').select('role').eq('id', userId).maybeSingle(),
+      ]);
+
+      const timeoutTask = new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('Validation timeout')), 3500)
+      );
+
+      const [userRes, profileRes] = await Promise.race([validateTask, timeoutTask]);
+
+      if (userRes.error || !userRes.data?.user) {
+        console.log('User was deleted or invalid on server, purging local session...');
+        await AsyncStorage.removeItem('busnow_user_role');
+        await supabase.auth.signOut();
+        return;
+      }
+
+      const serverRole = profileRes.data?.role as UserRole | undefined;
+      if (serverRole && (serverRole === 'driver' || serverRole === 'passenger')) {
+        await AsyncStorage.setItem('busnow_user_role', serverRole);
+        if (serverRole !== currentRole) {
+          router.replace(serverRole === 'driver' ? '/driver' : '/passenger');
+        }
+      }
+    } catch (e) {
+      // Offline, network drop, or slow latency - harmless, preserve active local session
+      console.log('Background session check completed or skipped:', e);
+    }
+  };
+
   const checkExistingSession = async () => {
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (session && session.user) {
-        // Fetch role from profiles or metadata
-        const { data: profile } = await supabase
-          .from('profiles')
-          .select('role')
-          .eq('id', session.user.id)
-          .single();
+        // Instant optimistic redirect: read cached role locally with 0ms network blocking
+        const cachedRole = await AsyncStorage.getItem('busnow_user_role');
+        let userRole: UserRole =
+          (cachedRole as UserRole) ||
+          (session.user.user_metadata?.role as UserRole) ||
+          'passenger';
 
-        let userRole: UserRole = 'passenger';
-        if (profile && profile.role) {
-          userRole = profile.role as UserRole;
-        } else if (session.user.user_metadata?.role) {
-          userRole = session.user.user_metadata.role as UserRole;
-        }
-
-        // Persistent auto-login redirect
+        // Navigate immediately - eliminates the 20s spinner delay
         if (userRole === 'driver') {
           router.replace('/driver');
         } else {
           router.replace('/passenger');
         }
+
+        // Validate session and role asynchronously in background
+        validateSessionInBackground(session.user.id, userRole);
         return;
       }
     } catch (e) {
@@ -66,7 +99,10 @@ export default function AuthScreen() {
   };
 
   const handleAuth = async () => {
-    if (!email || !password) {
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanPassword = password.trim();
+
+    if (!cleanEmail || !cleanPassword) {
       Alert.alert('Missing Fields', 'Please fill in both email and password.');
       return;
     }
@@ -75,11 +111,11 @@ export default function AuthScreen() {
     try {
       if (mode === 'sign_up') {
         const { data, error } = await supabase.auth.signUp({
-          email,
-          password,
+          email: cleanEmail,
+          password: cleanPassword,
           options: {
             data: {
-              full_name: fullName || 'Bilkent Student',
+              full_name: fullName.trim() || 'Bilkent Student',
               role: role,
             },
           },
@@ -91,10 +127,11 @@ export default function AuthScreen() {
           await supabase.from('profiles').upsert([
             {
               id: data.user.id,
-              full_name: fullName || 'Bilkent User',
+              full_name: fullName.trim() || 'Bilkent User',
               role: role,
             },
           ]);
+          await AsyncStorage.setItem('busnow_user_role', role);
         }
 
         if (role === 'driver') {
@@ -104,8 +141,8 @@ export default function AuthScreen() {
         }
       } else {
         const { data, error } = await supabase.auth.signInWithPassword({
-          email,
-          password,
+          email: cleanEmail,
+          password: cleanPassword,
         });
 
         if (error) throw error;
@@ -116,13 +153,14 @@ export default function AuthScreen() {
             .from('profiles')
             .select('role')
             .eq('id', data.user.id)
-            .single();
+            .maybeSingle();
 
           if (profile && profile.role) {
             userRole = profile.role as UserRole;
           } else if (data.user.user_metadata?.role) {
             userRole = data.user.user_metadata.role as UserRole;
           }
+          await AsyncStorage.setItem('busnow_user_role', userRole);
         }
 
         if (userRole === 'driver') {
@@ -140,82 +178,88 @@ export default function AuthScreen() {
 
   if (checkingSession) {
     return (
-      <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color="#2563EB" />
+      <View style={[styles.loadingContainer, { backgroundColor: colors.background }]}>
+        <ActivityIndicator size="large" color={colors.primary} />
       </View>
     );
   }
 
   return (
-    <SafeAreaView style={styles.container}>
-      <ScrollView contentContainerStyle={styles.content}>
+    <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
+      <View style={styles.content}>
         {/* Header Branding */}
         <View style={styles.header}>
-          <View style={styles.badgeContainer}>
-            <Text style={styles.badgeText}>BILKENT UNIVERSITY</Text>
-          </View>
-          <Text style={styles.title}>Bus<Text style={styles.titleHighlight}>Now</Text></Text>
-          <Text style={styles.subtitle}>Real-Time Campus Transit Platform</Text>
+          <Text style={[styles.title, { color: colors.text }]}>Bus<Text style={[styles.titleHighlight, { color: colors.primary }]}>Now</Text></Text>
+          <Text style={[styles.subtitle, { color: colors.subtext }]}>Real-Time Campus Transit Platform</Text>
         </View>
 
         {/* Auth Mode Tabs (Sign In / Sign Up) */}
-        <View style={styles.tabContainer}>
+        <View style={[styles.tabContainer, { backgroundColor: isDark ? colors.border : '#F1F5F9' }]}>
           <TouchableOpacity
-            style={[styles.tab, mode === 'sign_in' && styles.activeTab]}
+            style={[styles.tab, mode === 'sign_in' && [styles.activeTab, { backgroundColor: colors.card }]]}
             onPress={() => setMode('sign_in')}
           >
-            <Text style={[styles.tabText, mode === 'sign_in' && styles.activeTabText]}>
+            <Text style={[
+              styles.tabText,
+              { color: colors.subtext },
+              mode === 'sign_in' && [styles.activeTabText, { color: colors.text }]
+            ]}>
               Sign In
             </Text>
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={[styles.tab, mode === 'sign_up' && styles.activeTab]}
+            style={[styles.tab, mode === 'sign_up' && [styles.activeTab, { backgroundColor: colors.card }]]}
             onPress={() => setMode('sign_up')}
           >
-            <Text style={[styles.tabText, mode === 'sign_up' && styles.activeTabText]}>
+            <Text style={[
+              styles.tabText,
+              { color: colors.subtext },
+              mode === 'sign_up' && [styles.activeTabText, { color: colors.text }]
+            ]}>
               Sign Up
             </Text>
           </TouchableOpacity>
         </View>
 
         {/* Form Container */}
-        <View style={styles.formCard}>
+        <View style={[styles.formCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
           {mode === 'sign_up' && (
             <View style={styles.inputGroup}>
-              <Text style={styles.label}>Full Name</Text>
+              <Text style={[styles.label, { color: colors.subtext }]}>Full Name</Text>
               <TextInput
-                style={styles.input}
+                style={[styles.input, { backgroundColor: colors.iconBgDefault, borderColor: colors.border, color: colors.text }]}
                 value={fullName}
                 onChangeText={setFullName}
                 placeholder="e.g. Ahmet Yılmaz"
-                placeholderTextColor="#94A3B8"
+                placeholderTextColor={colors.subtext}
               />
             </View>
           )}
 
           <View style={styles.inputGroup}>
-            <Text style={styles.label}>Bilkent Email</Text>
+            <Text style={[styles.label, { color: colors.subtext }]}>Bilkent Email</Text>
             <TextInput
-              style={styles.input}
+              style={[styles.input, { backgroundColor: colors.iconBgDefault, borderColor: colors.border, color: colors.text }]}
               value={email}
               onChangeText={setEmail}
               placeholder="student@bilkent.edu.tr"
-              placeholderTextColor="#94A3B8"
+              placeholderTextColor={colors.subtext}
               autoCapitalize="none"
+              autoCorrect={false}
               keyboardType="email-address"
             />
           </View>
 
           <View style={styles.inputGroup}>
-            <Text style={styles.label}>Password</Text>
-            <View style={styles.passwordContainer}>
+            <Text style={[styles.label, { color: colors.subtext }]}>Password</Text>
+            <View style={[styles.passwordContainer, { backgroundColor: colors.iconBgDefault, borderColor: colors.border }]}>
               <TextInput
-                style={styles.passwordInput}
+                style={[styles.passwordInput, { color: colors.text }]}
                 value={password}
                 onChangeText={setPassword}
                 placeholder="••••••••"
-                placeholderTextColor="#94A3B8"
+                placeholderTextColor={colors.subtext}
                 secureTextEntry={!showPassword}
               />
               <TouchableOpacity
@@ -226,7 +270,7 @@ export default function AuthScreen() {
                 <Ionicons
                   name={showPassword ? 'eye-off-outline' : 'eye-outline'}
                   size={18}
-                  color="#64748B"
+                  color={colors.subtext}
                 />
               </TouchableOpacity>
             </View>
@@ -235,17 +279,27 @@ export default function AuthScreen() {
           {/* Role Selection for Initial Setup / Testing */}
           {mode === 'sign_up' && (
             <View style={styles.roleSection}>
-              <Text style={styles.label}>Account Role:</Text>
+              <Text style={[styles.label, { color: colors.subtext }]}>Account Role:</Text>
               <View style={styles.roleGrid}>
                 <TouchableOpacity
                   style={[
                     styles.roleCard,
-                    role === 'passenger' && styles.roleCardActive,
+                    { backgroundColor: colors.iconBgDefault, borderColor: colors.border },
+                    role === 'passenger' && [styles.roleCardActive, { backgroundColor: colors.primaryLight, borderColor: colors.primary }],
                   ]}
                   onPress={() => setRole('passenger')}
+                  activeOpacity={0.7}
                 >
-                  <Text style={styles.roleIcon}>🚌</Text>
-                  <Text style={[styles.roleText, role === 'passenger' && styles.roleTextActive]}>
+                  <Ionicons
+                    name="school-outline"
+                    size={20}
+                    color={role === 'passenger' ? colors.primary : colors.subtext}
+                  />
+                  <Text style={[
+                    styles.roleText,
+                    { color: colors.subtext },
+                    role === 'passenger' && [styles.roleTextActive, { color: colors.primary }]
+                  ]}>
                     Student
                   </Text>
                 </TouchableOpacity>
@@ -253,12 +307,22 @@ export default function AuthScreen() {
                 <TouchableOpacity
                   style={[
                     styles.roleCard,
-                    role === 'driver' && styles.roleCardActive,
+                    { backgroundColor: colors.iconBgDefault, borderColor: colors.border },
+                    role === 'driver' && [styles.roleCardActive, { backgroundColor: colors.primaryLight, borderColor: colors.primary }],
                   ]}
                   onPress={() => setRole('driver')}
+                  activeOpacity={0.7}
                 >
-                  <Text style={styles.roleIcon}>🚘</Text>
-                  <Text style={[styles.roleText, role === 'driver' && styles.roleTextActive]}>
+                  <Ionicons
+                    name="car-outline"
+                    size={20}
+                    color={role === 'driver' ? colors.primary : colors.subtext}
+                  />
+                  <Text style={[
+                    styles.roleText,
+                    { color: colors.subtext },
+                    role === 'driver' && [styles.roleTextActive, { color: colors.primary }]
+                  ]}>
                     Driver
                   </Text>
                 </TouchableOpacity>
@@ -268,7 +332,7 @@ export default function AuthScreen() {
 
           {/* Submit Button */}
           <TouchableOpacity
-            style={styles.submitBtn}
+            style={[styles.submitBtn, { backgroundColor: colors.primaryButton, shadowColor: colors.primaryButton }]}
             activeOpacity={0.88}
             onPress={handleAuth}
             disabled={loading}
@@ -282,7 +346,7 @@ export default function AuthScreen() {
             )}
           </TouchableOpacity>
         </View>
-      </ScrollView>
+      </View>
     </SafeAreaView>
   );
 }
@@ -290,69 +354,59 @@ export default function AuthScreen() {
 const styles = StyleSheet.create({
   loadingContainer: {
     flex: 1,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: '#FAFBFE',
     alignItems: 'center',
     justifyContent: 'center',
   },
   container: {
     flex: 1,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: '#FAFBFE',
   },
   content: {
-    paddingHorizontal: 20,
-    paddingVertical: 16,
-    gap: 18,
+    flex: 1,
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+    gap: 20,
   },
   header: {
-    marginTop: 8,
-  },
-  badgeContainer: {
-    backgroundColor: '#E0F2FE',
-    alignSelf: 'flex-start',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 8,
-    marginBottom: 6,
-  },
-  badgeText: {
-    color: '#0284C7',
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 1.5,
+    alignItems: 'center',
+    marginBottom: 8,
   },
   title: {
-    fontSize: 34,
+    fontSize: 36,
     fontWeight: '900',
-    color: '#0F172A',
+    color: '#090D1A',
     letterSpacing: -0.5,
+    textAlign: 'center',
   },
   titleHighlight: {
-    color: '#2563EB',
+    color: '#2E62F6',
   },
   subtitle: {
     fontSize: 14,
     color: '#64748B',
-    marginTop: 2,
+    marginTop: 4,
     fontWeight: '500',
+    textAlign: 'center',
   },
   tabContainer: {
     flexDirection: 'row',
-    backgroundColor: '#E2E8F0',
+    backgroundColor: '#F1F5F9',
     borderRadius: 14,
     padding: 4,
   },
   tab: {
     flex: 1,
-    paddingVertical: 10,
+    paddingVertical: 12,
     alignItems: 'center',
     borderRadius: 10,
   },
   activeTab: {
     backgroundColor: '#FFFFFF',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 4,
+    shadowColor: '#090D1A',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.04,
+    shadowRadius: 6,
     elevation: 2,
   },
   tabText: {
@@ -361,21 +415,21 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   activeTabText: {
-    color: '#0F172A',
+    color: '#090D1A',
     fontWeight: '800',
   },
   formCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 22,
-    padding: 20,
+    borderRadius: 24,
+    padding: 24,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    gap: 14,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.03,
-    shadowRadius: 8,
-    elevation: 2,
+    borderColor: '#F1F5F9',
+    gap: 16,
+    shadowColor: '#090D1A',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.04,
+    shadowRadius: 20,
+    elevation: 4,
   },
   inputGroup: {},
   label: {
@@ -387,11 +441,11 @@ const styles = StyleSheet.create({
   input: {
     backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderColor: '#E2E8F0',
     borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    color: '#0F172A',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    color: '#090D1A',
     fontSize: 14,
   },
   roleSection: {
@@ -400,26 +454,23 @@ const styles = StyleSheet.create({
   roleGrid: {
     flexDirection: 'row',
     gap: 12,
-    marginTop: 4,
+    marginTop: 6,
   },
   roleCard: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
-    backgroundColor: '#F1F5F9',
-    borderWidth: 1.5,
+    gap: 10,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
     borderColor: '#E2E8F0',
     borderRadius: 14,
-    paddingVertical: 12,
+    paddingVertical: 14,
   },
   roleCardActive: {
-    backgroundColor: '#EFF6FF',
-    borderColor: '#2563EB',
-  },
-  roleIcon: {
-    fontSize: 18,
+    backgroundColor: '#EEF2FF',
+    borderColor: '#2E62F6',
   },
   roleText: {
     color: '#64748B',
@@ -427,14 +478,19 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   roleTextActive: {
-    color: '#2563EB',
+    color: '#2E62F6',
   },
   submitBtn: {
-    backgroundColor: '#2563EB',
+    backgroundColor: '#2E62F6',
     paddingVertical: 16,
     borderRadius: 14,
     alignItems: 'center',
-    marginTop: 8,
+    marginTop: 10,
+    shadowColor: '#2E62F6',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.15,
+    shadowRadius: 12,
+    elevation: 4,
   },
   submitBtnText: {
     color: '#FFFFFF',
@@ -446,18 +502,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderColor: '#E2E8F0',
     borderRadius: 12,
   },
   passwordInput: {
     flex: 1,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    color: '#0F172A',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    color: '#090D1A',
     fontSize: 14,
   },
   eyeBtn: {
     paddingHorizontal: 14,
-    paddingVertical: 10,
+    paddingVertical: 12,
   },
 });

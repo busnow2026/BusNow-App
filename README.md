@@ -54,3 +54,22 @@ Join our community of developers creating universal apps.
 
 - [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
 - [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+
+## iOS development logs
+
+`EXTaskService: Executing task 'busnow_background_location_broadcast'` is an informational native Expo log emitted for each background-location task invocation. The background location service also supplies updates while the app is open; a separate foreground watcher is used only when background tracking is unavailable. On iOS, `timeInterval` does not set the update frequency (it is an Android option).
+
+To keep the development terminal readable while retaining errors and other task logs:
+
+```sh
+npm run ios -- --device
+```
+
+`npm run ios` filters only this routine GPS-task notice, including colored output. `npm run ios:quiet` is an alias; use `npm run ios:verbose` for all native output. Direct `npx expo run:ios` and Xcode launches bypass the terminal filter. Restart the launch command to apply it to an existing terminal session. End the driver's shift to stop tracking; signing out also stops it.
+
+ETA and speed appear on the right of the collapsed passenger panel only while a bus has fresh location data. Speed comes from GPS; ETA currently uses a temporary 3–5 minute value until arrival prediction is implemented.
+
+Run tracking lifecycle and log-filter checks with `npm test`.
+
+
+Passenger and driver use a single owned realtime subscription. Screen cleanup removes listeners without closing the shared channel. Active shifts are reconciled after reconnect, on app resume, and every 15 seconds while foregrounded; expired positions disappear after 60 seconds without a fresh GPS fix. Ended shift IDs reject late location packets. Drivers answer current-position requests without changing the original GPS timestamp.

@@ -1,270 +1,115 @@
-import React, { useEffect, useState, useRef } from 'react';
-import { View, StyleSheet, ScrollView, ActivityIndicator, TouchableOpacity, Text } from 'react-native';
+import React, { useEffect, useState, useRef, useMemo } from 'react';
+import { View, StyleSheet, TouchableOpacity, Text, ActivityIndicator, useWindowDimensions } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { supabase } from '../../lib/supabase';
-import { RouteHeroCard } from '../../components/RouteHeroCard';
 import { RouteTabSelector, RouteItem } from '../../components/RouteTabSelector';
-import { StopTimelineList, CampusStop } from '../../components/StopTimelineList';
-import { CampusMapView, LiveShuttleLocation } from '../../components/CampusMapView';
-import { SettingsModal } from '../../components/SettingsModal';
-
-interface VehiclePosition {
-  id: string;
-  shift_id: string;
-  speed: number;
-  recorded_at: string;
-  location?: any;
-}
-
-type TabType = 'map' | 'schedule' | 'alerts';
-
-const STOPS_DATA: Record<string, CampusStop[]> = {
-  '11111111-1111-1111-1111-111111111111': [
-    { id: '1', name: 'Main Campus Dormitories (78. Yurt)', timeEta: '14:20', status: 'Passed' },
-    { id: '2', name: 'Rektörlük & Main Library', timeEta: '3 min', status: 'Next Stop' },
-    { id: '3', name: 'Engineering Faculty (EA/EE)', timeEta: '7 min', status: 'Scheduled' },
-    { id: '4', name: 'FEASS (A Building)', timeEta: '11 min', status: 'Scheduled' },
-    { id: '5', name: 'Bilkent Center & Ankuva', timeEta: '16 min', status: 'Scheduled' },
-  ],
-  '22222222-2222-2222-2222-222222222222': [
-    { id: '6', name: 'East Campus Prep School (N Building)', timeEta: '14:22', status: 'Passed' },
-    { id: '7', name: 'East Campus Dormitories (90s)', timeEta: '4 min', status: 'Next Stop' },
-    { id: '8', name: 'East Campus Cafeteria', timeEta: '8 min', status: 'Scheduled' },
-    { id: '9', name: 'Rektörlük & Main Library', timeEta: '14 min', status: 'Scheduled' },
-  ],
-  '33333333-3333-3333-3333-333333333333': [
-    { id: '10', name: 'Tunus Caddesi Station (Kızılay)', timeEta: '14:15', status: 'Passed' },
-    { id: '11', name: 'AŞTİ Bus Terminal Station', timeEta: '6 min', status: 'Next Stop' },
-    { id: '12', name: 'Bahçelievler Station', timeEta: '12 min', status: 'Scheduled' },
-    { id: '13', name: 'Rektörlük & Main Library', timeEta: '22 min', status: 'Scheduled' },
-  ],
-};
-
-const parseLocationPoint = (loc: any): { latitude: number; longitude: number } | null => {
-  if (!loc) return null;
-  if (typeof loc === 'string') {
-    const match = loc.match(/POINT\(([^ ]+) ([^ ]+)\)/i);
-    if (match) {
-      return {
-        longitude: parseFloat(match[1]),
-        latitude: parseFloat(match[2]),
-      };
-    }
-  }
-  if (typeof loc === 'object' && Array.isArray(loc.coordinates) && loc.coordinates.length >= 2) {
-    return {
-      longitude: parseFloat(loc.coordinates[0]),
-      latitude: parseFloat(loc.coordinates[1]),
-    };
-  }
-  if (typeof loc === 'object' && loc.latitude !== undefined && loc.longitude !== undefined) {
-    return {
-      latitude: parseFloat(loc.latitude),
-      longitude: parseFloat(loc.longitude),
-    };
-  }
-  return null;
-};
-
-// Client-side promise racing helper to abort long-hanging fetches (3s timeout limit)
-const fetchWithTimeout = async (promise: Promise<any>, timeoutMs = 3000): Promise<any> => {
-  return Promise.race([
-    promise,
-    new Promise((_, reject) =>
-      setTimeout(() => reject(new Error('Request timed out')), timeoutMs)
-    ),
-  ]);
-};
+import { CampusStop } from '../../components/StopTimelineList';
+import { CampusMapView, MapStop } from '../../components/CampusMapView';
+import { TransitBottomSheet } from '../../components/TransitBottomSheet';
+import { useRouter } from 'expo-router';
+import { useTheme } from '../../context/ThemeContext';
+import { useLiveTransit } from '../../hooks/useLiveTransit';
+import { LOCATION_DELAY_MS, selectRouteShuttles } from '../../services/transitState';
+import { getOrFetchRoutes, getOrFetchStopsForRoute, getCachedStopsForRouteSync } from '../../services/transitCache';
 
 export default function PassengerScreen() {
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const { colors } = useTheme();
+  const { height: windowHeight } = useWindowDimensions();
   const [routes, setRoutes] = useState<RouteItem[]>([]);
   const [selectedRoute, setSelectedRoute] = useState<RouteItem | null>(null);
-  const selectedRouteRef = useRef<RouteItem | null>(null);
-  const activeShiftIdRef = useRef<string | null>(null);
-  const activeBusNameRef = useRef<string>('No Active Bus');
 
   const [loading, setLoading] = useState<boolean>(true);
+  const [stops, setStops] = useState<CampusStop[]>([]);
+  const [stopsLoading, setStopsLoading] = useState<boolean>(false);
 
-  const [liveShuttleCoords, setLiveShuttleCoords] = useState<LiveShuttleLocation | null>(null);
-  const [activeBusName, setActiveBusName] = useState<string>('No Active Bus');
-  const [showSettings, setShowSettings] = useState<boolean>(false);
-  const [activeTab, setActiveTab] = useState<TabType>('map');
-  const [isOfflineMode, setIsOfflineMode] = useState<boolean>(false);
+  const { state: transit, now, connection: connectionState, loading: busesLoading, snapshotError: initializationError } = useLiveTransit();
+  const [selectedBusId, setSelectedBusId] = useState<string | null>(null);
+  const [selectedStopId, setSelectedStopId] = useState<string | null>(null);
+  const [sheetHeight, setSheetHeight] = useState(56 + Math.max(insets.bottom, 16));
+  const stopsRequestId = useRef(0);
 
   useEffect(() => {
-    selectedRouteRef.current = selectedRoute;
     if (selectedRoute) {
-      fetchActivePositionForRoute(selectedRoute.id);
+      setSelectedBusId(null);
+      setSelectedStopId(null);
+      // Immediately populate synchronous cached/fallback stops to eliminate stale stops flicker
+      const immediate = getCachedStopsForRouteSync(selectedRoute.id, selectedRoute.code);
+      setStops(immediate || []);
+      fetchStops(selectedRoute.id, selectedRoute.code);
+    } else {
+      setStops([]);
     }
-  }, [selectedRoute]);
+  }, [selectedRoute?.id]);
+
+  const fetchStops = async (routeId: string, routeCode?: string) => {
+    const requestId = ++stopsRequestId.current;
+    setStopsLoading(true);
+    try {
+      const data = await getOrFetchStopsForRoute(routeId, routeCode);
+      if (requestId === stopsRequestId.current) setStops(data);
+    } catch (e) {
+      console.log('Error loading stops for route:', e);
+      if (requestId === stopsRequestId.current) setStops([]);
+    } finally {
+      if (requestId === stopsRequestId.current) setStopsLoading(false);
+    }
+  };
 
   useEffect(() => {
-    fetchRoutes();
-    const unsubscribe = subscribeToRealtimePositions();
-
-    return () => {
-      if (unsubscribe) unsubscribe();
-    };
+    let mounted = true;
+    getOrFetchRoutes().then((data) => {
+      if (!mounted || !data.length) return;
+      setRoutes(data);
+      setSelectedRoute((current) => current || data[0]);
+    }).catch((error) => console.warn('Could not load routes:', error)).finally(() => { if (mounted) setLoading(false); });
+    return () => { mounted = false; };
   }, []);
 
-  const fetchRoutes = async (showLoadingIndicator = true) => {
-    if (showLoadingIndicator) setLoading(true);
-    try {
-      const { data, error } = await fetchWithTimeout(
-        supabase
-          .from('routes')
-          .select('id, name, code, color') as any,
-        3000
-      );
+  const currentRouteBuses = selectRouteShuttles(transit, selectedRoute?.id, now);
 
-      if (error) throw error;
+  // Pick focused / active bus
+  const activeBus = currentRouteBuses.find((b) => b.id === selectedBusId)
+    || (selectedBusId ? currentRouteBuses.find((b) => b.busNumber === selectedBusId) : null)
+    || currentRouteBuses[0]
+    || null;
 
-      if (data && data.length > 0) {
-        setRoutes(data);
-        if (!selectedRouteRef.current) {
-          setSelectedRoute(data[0]);
-        }
-        setIsOfflineMode(false);
-      } else {
-        throw new Error('No routes');
-      }
-    } catch (e) {
-      setIsOfflineMode(true);
-      // Populate local offline fallback routes if not loaded
-      if (routes.length === 0) {
-        const fallbackRoutes: RouteItem[] = [
-          { id: '11111111-1111-1111-1111-111111111111', name: 'Main Campus Ring', code: 'MAIN_RING', color: '#2563EB' },
-          { id: '22222222-2222-2222-2222-222222222222', name: 'East Campus Ring', code: 'EAST_RING', color: '#16A34A' },
-          { id: '33333333-3333-3333-3333-333333333333', name: 'Tunus Express', code: 'TUNUS_EXPRESS', color: '#DC2626' },
-        ];
-        setRoutes(fallbackRoutes);
-        setSelectedRoute(fallbackRoutes[0]);
-      }
-    } finally {
-      if (showLoadingIndicator) setLoading(false);
-    }
-  };
+  useEffect(() => {
+    if (selectedBusId && !currentRouteBuses.some((bus) => bus.id === selectedBusId || bus.busNumber === selectedBusId)) setSelectedBusId(null);
+  }, [selectedBusId, currentRouteBuses.map((bus) => bus.id).join('|')]);
 
-  const fetchActivePositionForRoute = async (routeId: string) => {
-    try {
-      const { data: activeShifts, error: shiftError } = await fetchWithTimeout(
-        supabase
-          .from('active_shifts')
-          .select('id, bus_number, route_id')
-          .eq('route_id', routeId)
-          .eq('is_active', true)
-          .order('started_at', { ascending: false })
-          .limit(1) as any,
-        3000
-      );
+  const activeBusName = activeBus
+    ? (activeBus.busNumber || 'Bus #101')
+    : (currentRouteBuses.length > 0 ? (currentRouteBuses[0].busNumber || 'Bus #101') : 'No Active Bus');
 
-      if (shiftError) throw shiftError;
+  const currentStops = stops;
+  const mapStops: MapStop[] = useMemo(() => {
+    return (currentStops || [])
+      .filter((s) => s.latitude !== undefined && s.longitude !== undefined)
+      .map((s) => ({
+        id: s.id,
+        name: s.name,
+        latitude: s.latitude!,
+        longitude: s.longitude!,
+      }));
+  }, [currentStops]);
 
-      if (activeShifts && activeShifts.length > 0) {
-        const activeShift = activeShifts[0];
-        const busName = activeShift.bus_number || 'Bus #101';
-        setActiveBusName(busName);
-        activeBusNameRef.current = busName;
-        activeShiftIdRef.current = activeShift.id;
-        setIsOfflineMode(false);
-        return;
-      }
-
-      setLiveShuttleCoords(null);
-      setActiveBusName('No Active Bus');
-      activeShiftIdRef.current = null;
-      activeBusNameRef.current = 'No Active Bus';
-      setIsOfflineMode(false);
-
-      // Self-healing: if we were offline but this fetch succeeded, check and reload routes
-      if (isOfflineMode) {
-        fetchRoutes(false);
-      }
-    } catch (e) {
-      setIsOfflineMode(true);
-      setLiveShuttleCoords(null);
-      setActiveBusName('No Active Bus');
-      activeShiftIdRef.current = null;
-      activeBusNameRef.current = 'No Active Bus';
-    }
-  };
-
-  const subscribeToRealtimePositions = () => {
-    const channel = supabase
-      .channel('global_bus_tracking')
-      .on(
-        'broadcast',
-        { event: 'SHIFT_STARTED' },
-        (payload) => {
-          const startedRouteId = payload.payload?.routeId;
-          if (selectedRouteRef.current && startedRouteId === selectedRouteRef.current.id) {
-            fetchActivePositionForRoute(startedRouteId);
-          }
-        }
-      )
-      .on(
-        'broadcast',
-        { event: 'SHIFT_ENDED' },
-        (payload) => {
-          const endedRouteId = payload.payload?.routeId;
-          if (!endedRouteId || (selectedRouteRef.current && endedRouteId === selectedRouteRef.current.id)) {
-            setLiveShuttleCoords(null);
-            setActiveBusName('No Active Bus');
-            activeShiftIdRef.current = null;
-            activeBusNameRef.current = 'No Active Bus';
-          }
-        }
-      )
-      .on(
-        'broadcast',
-        { event: 'LOCATION_UPDATE' },
-        (payload) => {
-          const update = payload.payload;
-          if (selectedRouteRef.current && update && update.routeId === selectedRouteRef.current.id) {
-            setLiveShuttleCoords({
-              latitude: update.latitude,
-              longitude: update.longitude,
-              speed: update.speed || 0,
-              busNumber: update.busNumber || 'Bus #101',
-            });
-          }
-        }
-      )
-
-      .on(
-        'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'active_shifts' },
-        (payload) => {
-          const updatedShift = payload.new as { id: string; route_id: string; is_active: boolean };
-          if (selectedRouteRef.current && updatedShift.route_id === selectedRouteRef.current.id) {
-            if (!updatedShift.is_active) {
-              setLiveShuttleCoords(null);
-              setActiveBusName('No Active Bus');
-              activeShiftIdRef.current = null;
-              activeBusNameRef.current = 'No Active Bus';
-            } else {
-              fetchActivePositionForRoute(updatedShift.route_id);
-            }
-          }
-        }
-      );
-
-    channel.subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  };
-
-  const currentStops = selectedRoute ? (STOPS_DATA[selectedRoute.id] || STOPS_DATA['11111111-1111-1111-1111-111111111111']) : [];
-  const nextStopName = liveShuttleCoords
-    ? (currentStops.find(s => s.status === 'Next Stop')?.name || 'Rektörlük & Main Library')
-    : 'No active shuttle on route';
+  const hasActiveShift = Object.values(transit.shifts).some((shift) => shift.routeId === selectedRoute?.id);
+  const locationDelayed = !!activeBus?.lastUpdated && now - activeBus.lastUpdated > LOCATION_DELAY_MS;
+  const statusText = connectionState === 'error'
+    ? 'Unable to update location'
+    : activeBus
+      ? locationDelayed ? 'Location delayed' : 'Live location'
+      : loading || busesLoading || connectionState === 'connecting'
+        ? 'Connecting…'
+        : initializationError ? 'Unable to load buses'
+          : hasActiveShift ? 'Waiting for bus location' : 'No buses on route';
 
   return (
-    <View style={styles.container}>
-      {/* Top Header & Route Selection */}
-      <View style={styles.topBar}>
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
+      {/* Route selection and settings */}
+      <View style={[styles.floatingTopBar, { top: insets.top + 8, backgroundColor: colors.card, borderColor: colors.border }]}>
         <View style={{ flex: 1 }}>
           <RouteTabSelector
             routes={routes}
@@ -273,248 +118,70 @@ export default function PassengerScreen() {
           />
         </View>
         <TouchableOpacity
-          style={styles.settingsBtn}
-          onPress={() => setShowSettings(true)}
+          style={[styles.settingsBtn, { borderLeftColor: colors.divider }]}
+          onPress={() => router.push({ pathname: '/settings', params: { role: 'Passenger' } })}
           activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityLabel="Settings"
         >
-          <Ionicons name="settings-outline" size={20} color="#475569" />
+          <Ionicons name="settings-outline" size={21} color={colors.subtext} />
         </TouchableOpacity>
       </View>
 
-      {/* Main Content Area */}
-      <ScrollView style={styles.content} contentContainerStyle={{ paddingBottom: 16, gap: 16 }}>
-        {isOfflineMode && (
-          <View style={styles.offlineBanner}>
-            <Ionicons name="cloud-offline-outline" size={16} color="#B45309" style={{ marginRight: 8 }} />
-            <Text style={styles.offlineBannerText}>
-              Соединение нестабильно. Работает в автономном режиме.
-            </Text>
-          </View>
-        )}
-
-        {loading ? (
-          <ActivityIndicator color="#2563EB" size="large" style={{ marginTop: 40 }} />
-        ) : (
-          <>
-            {selectedRoute && (
-              <RouteHeroCard
-                routeName={selectedRoute.name}
-                busNumber={liveShuttleCoords ? activeBusName : 'No Shuttle'}
-                eta={liveShuttleCoords ? '~ 3 - 5 min' : 'Offline'}
-                nextStop={nextStopName}
-                liveSpeed={liveShuttleCoords && liveShuttleCoords.speed !== undefined ? Math.round(liveShuttleCoords.speed * 3.6) : undefined}
-                isLive={!!liveShuttleCoords}
-              />
-            )}
-
-            {/* TAB CONTENT: Map, Schedule, or Alerts */}
-            {activeTab === 'map' && (
-              <View style={styles.mapSection}>
-                <Text style={styles.sectionTitle}>Live Campus Map</Text>
-                <CampusMapView
-                  liveShuttle={liveShuttleCoords}
-                  selectedRouteName={selectedRoute?.name}
-                />
-              </View>
-            )}
-
-            {activeTab === 'schedule' && selectedRoute && (
-              <StopTimelineList
-                routeName={selectedRoute.name}
-                stops={currentStops}
-              />
-            )}
-
-            {activeTab === 'alerts' && (
-              <View style={styles.alertsContainer}>
-                <Text style={styles.sectionTitle}>Campus Announcements</Text>
-                <View style={styles.alertCard}>
-                  <View style={[styles.alertIconBadge, { backgroundColor: '#DCFCE7' }]}>
-                    <Ionicons name="checkmark-circle-outline" size={22} color="#16A34A" />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.alertTitle}>Normal Operations</Text>
-                    <Text style={styles.alertDesc}>All campus ring shuttles are running according to standard schedule.</Text>
-                  </View>
-                </View>
-                <View style={styles.alertCard}>
-                  <View style={[styles.alertIconBadge, { backgroundColor: '#DBEAFE' }]}>
-                    <Ionicons name="megaphone-outline" size={22} color="#2563EB" />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.alertTitle}>Exam Week Extra Shuttles</Text>
-                    <Text style={styles.alertDesc}>Night shuttles from Main Library will run until 02:00 AM.</Text>
-                  </View>
-                </View>
-              </View>
-            )}
-          </>
-        )}
-      </ScrollView>
-
-      {/* Bottom 2D Navigation Tab Bar */}
-      <View style={styles.bottomTabBar}>
-        <TouchableOpacity
-          style={[styles.tabItem, activeTab === 'map' && styles.tabItemActive]}
-          onPress={() => setActiveTab('map')}
-          activeOpacity={0.7}
-        >
-          <Ionicons
-            name={activeTab === 'map' ? 'map' : 'map-outline'}
-            size={22}
-            color={activeTab === 'map' ? '#2563EB' : '#64748B'}
-          />
-          <Text style={[styles.tabLabel, activeTab === 'map' && styles.tabLabelActive]}>Live Map</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.tabItem, activeTab === 'schedule' && styles.tabItemActive]}
-          onPress={() => setActiveTab('schedule')}
-          activeOpacity={0.7}
-        >
-          <Ionicons
-            name={activeTab === 'schedule' ? 'time' : 'time-outline'}
-            size={22}
-            color={activeTab === 'schedule' ? '#2563EB' : '#64748B'}
-          />
-          <Text style={[styles.tabLabel, activeTab === 'schedule' && styles.tabLabelActive]}>Schedule</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.tabItem, activeTab === 'alerts' && styles.tabItemActive]}
-          onPress={() => setActiveTab('alerts')}
-          activeOpacity={0.7}
-        >
-          <Ionicons
-            name={activeTab === 'alerts' ? 'notifications' : 'notifications-outline'}
-            size={22}
-            color={activeTab === 'alerts' ? '#2563EB' : '#64748B'}
-          />
-          <Text style={[styles.tabLabel, activeTab === 'alerts' && styles.tabLabelActive]}>Alerts</Text>
-        </TouchableOpacity>
+      {/* Full-Screen Campus Live Map (Persistent background layer) */}
+      <View style={styles.mapContainer}>
+        <CampusMapView
+          stops={mapStops}
+          routeColor={selectedRoute?.color}
+          liveShuttle={activeBus}
+          liveShuttles={currentRouteBuses}
+          selectedBusId={activeBus?.id}
+          onSelectBus={(busId) => setSelectedBusId(busId)}
+          selectedStopId={selectedStopId}
+          onSelectStop={setSelectedStopId}
+          controlsBottomOffset={sheetHeight + 16}
+          controlsVisible={sheetHeight < windowHeight * 0.6}
+          selectedRouteName={selectedRoute?.name}
+          selectedRouteId={selectedRoute?.id}
+          fullScreen={true}
+        />
       </View>
 
-      <SettingsModal
-        visible={showSettings}
-        onClose={() => setShowSettings(false)}
-        currentRole="Passenger"
-      />
+      {/* Stop selection and vehicle information */}
+      {selectedRoute && (
+        <TransitBottomSheet
+          routeName={selectedRoute.name}
+          busNumber={activeBus ? activeBusName : 'No Shuttle'}
+          activeBuses={currentRouteBuses}
+          selectedBusId={activeBus?.id}
+          onSelectBus={(busId) => setSelectedBusId(busId)}
+          selectedStopId={selectedStopId}
+          onSelectStop={setSelectedStopId}
+          statusText={statusText}
+          isLive={!!activeBus && !locationDelayed && connectionState === 'connected'}
+          eta={activeBus && !locationDelayed && connectionState === 'connected' ? '3–5 min' : undefined}
+          speedKmh={activeBus && !locationDelayed && connectionState === 'connected' && activeBus.speed != null ? activeBus.speed * 3.6 : undefined}
+          stopsLoading={stopsLoading}
+          onHeightChange={setSheetHeight}
+          stops={currentStops}
+          bottomInset={insets.bottom}
+        />
+      )}
+      {!selectedRoute && (
+        <View style={[styles.loadingPanel, { backgroundColor: colors.card, paddingBottom: Math.max(insets.bottom, 16) }]}>
+          <ActivityIndicator color={colors.primary} />
+          <Text style={[styles.loadingText, { color: colors.subtext }]}>Loading routes…</Text>
+        </View>
+      )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#F8FAFC',
-  },
-  topBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderBottomWidth: 1,
-    borderBottomColor: '#E2E8F0',
-    paddingRight: 12,
-  },
-  settingsBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
-    backgroundColor: '#F1F5F9',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  content: {
-    padding: 16,
-  },
-  offlineBanner: {
-    backgroundColor: '#FEF3C7',
-    borderColor: '#F59E0B',
-    borderWidth: 1,
-    borderRadius: 14,
-    padding: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  offlineBannerText: {
-    color: '#B45309',
-    fontSize: 12,
-    fontWeight: '700',
-    flex: 1,
-  },
-  mapSection: {
-    gap: 10,
-  },
-  sectionTitle: {
-    color: '#0F172A',
-    fontSize: 16,
-    fontWeight: '800',
-    marginBottom: 4,
-  },
-  alertsContainer: {
-    gap: 12,
-  },
-  alertCard: {
-    backgroundColor: '#FFFFFF',
-    padding: 16,
-    borderRadius: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-  },
-  alertIconBadge: {
-    width: 44,
-    height: 44,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  alertTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#0F172A',
-  },
-  alertDesc: {
-    fontSize: 13,
-    color: '#64748B',
-    marginTop: 2,
-    lineHeight: 18,
-  },
-  bottomTabBar: {
-    flexDirection: 'row',
-    backgroundColor: '#FFFFFF',
-    borderTopWidth: 1,
-    borderTopColor: '#E2E8F0',
-    paddingVertical: 10,
-    paddingHorizontal: 16,
-    paddingBottom: 24,
-    justifyContent: 'space-around',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: -4 },
-    shadowOpacity: 0.05,
-    shadowRadius: 8,
-    elevation: 8,
-  },
-  tabItem: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 6,
-    paddingHorizontal: 18,
-    borderRadius: 14,
-    gap: 3,
-  },
-  tabItemActive: {
-    backgroundColor: '#EFF6FF',
-  },
-  tabLabel: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#64748B',
-  },
-  tabLabelActive: {
-    color: '#2563EB',
-    fontWeight: '800',
-  },
+  container: { flex: 1 },
+  mapContainer: { flex: 1, position: 'relative' },
+  floatingTopBar: { position: 'absolute', left: 16, right: 16, zIndex: 10, flexDirection: 'row', alignItems: 'center', borderRadius: 30, paddingRight: 4, borderWidth: StyleSheet.hairlineWidth, shadowColor: '#101820', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.06, shadowRadius: 12, elevation: 3 },
+  settingsBtn: { width: 48, height: 44, alignItems: 'center', justifyContent: 'center', borderLeftWidth: StyleSheet.hairlineWidth },
+  loadingPanel: { position: 'absolute', bottom: 0, left: 0, right: 0, borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingTop: 24, paddingHorizontal: 24, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  loadingText: { fontSize: 15 },
 });

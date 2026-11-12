@@ -20,6 +20,7 @@
     "expo-status-bar": "~57.0.1",
     "expo-symbols": "~57.0.1",
     "expo-system-ui": "~57.0.1",
+    "expo-task-manager": "~57.0.21",
     "expo-web-browser": "~57.0.1",
     "react": "19.2.3",
     "react-dom": "19.2.3",
@@ -41,9 +42,12 @@
     "start": "expo start",
     "reset-project": "node ./scripts/reset-project.js",
     "android": "expo run:android",
-    "ios": "expo run:ios",
+    "ios": "node ./scripts/run-ios-quiet.cjs",
     "web": "expo start --web",
-    "lint": "expo lint"
+    "lint": "expo lint",
+    "ios:quiet": "node ./scripts/run-ios-quiet.cjs",
+    "test": "node --test tests/*.test.cjs",
+    "ios:verbose": "expo run:ios"
   },
   "private": true
 }
